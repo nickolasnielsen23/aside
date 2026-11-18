@@ -1,6 +1,8 @@
 """Audio sources -> VAD segmenter -> utterance queue."""
 import asyncio
 import collections
+
+import numpy as np
 import logging
 import os
 import time
@@ -14,7 +16,8 @@ FRAME_MS = 30
 FRAME_BYTES = RATE * FRAME_MS // 1000 * 2  # 960
 PREROLL_FRAMES = 5          # ~150 ms
 END_SILENCE_FRAMES = 23     # ~700 ms
-MAX_UTT_FRAMES = 12000 // FRAME_MS  # 12 s force split (long chunks make whisper loop)
+MAX_UTT_FRAMES = 15000 // FRAME_MS  # past 15 s, split at the quietest point (long chunks make whisper loop)
+SPLIT_WINDOW = 2500 // FRAME_MS     # look for that quiet point in the last 2.5 s
 MIN_SPEECH_FRAMES = 14      # ~420 ms of speech
 
 HELPER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -49,6 +52,21 @@ class Segmenter:
             out.append((b"".join(frames), self.start_ts))
         self.reset_utt()
 
+    def _split_quietest(self, out: list):
+        """Long utterance: cut at the lowest-energy frame near the end instead of mid-word,
+        and keep the remainder as the start of the next utterance."""
+        win = self.frames[-SPLIT_WINDOW:]
+        energy = [int(np.abs(np.frombuffer(f, dtype=np.int16)).mean()) for f in win]
+        cut = len(self.frames) - len(win) + int(np.argmin(energy)) + 1
+        head, tail = self.frames[:cut], self.frames[cut:]
+        out.append((b"".join(head), self.start_ts))
+        start = self.start_ts + cut * FRAME_MS / 1000
+        self.reset_utt()
+        self.active = True
+        self.frames = tail
+        self.start_ts = start
+        self.speech = len(tail)
+
     def flush(self) -> list:
         """Close the in-progress utterance now (used when a hotkey is pressed)."""
         out: list = []
@@ -79,8 +97,10 @@ class Segmenter:
                 self.silence = 0
             else:
                 self.silence += 1
-            if self.silence >= END_SILENCE_FRAMES or len(self.frames) >= MAX_UTT_FRAMES:
+            if self.silence >= END_SILENCE_FRAMES:
                 self._finish(out)
+            elif len(self.frames) >= MAX_UTT_FRAMES:
+                self._split_quietest(out)
         return out
 
 

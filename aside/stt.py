@@ -30,10 +30,53 @@ def collapse_repeats(text: str) -> str:
     return _REPEAT.sub(r"\1", " ".join(out)).strip()
 
 
+PROFILE_DIR = __import__("pathlib").Path(__file__).resolve().parent.parent / "profile"
+_TERM = re.compile(r"\b(?:[A-Z][A-Za-z0-9]*[A-Z0-9][A-Za-z0-9]*|[A-Z][a-z]{2,}(?:[A-Z][a-z]+)*)\b")
+_COMMON = {"The", "And", "For", "With", "From", "This", "That", "Led", "Built", "Wrote", "Owned",
+           "Designed", "Managed", "Directed", "Executed", "Extended", "Defined", "Conducted",
+           "Authored", "Software", "Hardware", "Languages", "Tools", "Expected", "Present",
+           "Education", "Professional", "Experience", "Technical", "Projects", "Skills", "Resume"}
+
+
+def build_glossary(extra: str = "", limit_chars: int = 600) -> str:
+    """Proper nouns and acronyms from profile/*.md|*.txt plus config vocabulary, as a whisper
+    initial_prompt so jargon ("CAD viewer", "KiCad", "LOX") is spelled right."""
+    terms: list[str] = [t.strip() for t in re.split(r"[,\n]", extra or "") if t.strip()]
+    try:
+        for f in sorted(PROFILE_DIR.iterdir()):
+            if f.suffix.lower() in (".md", ".txt"):
+                terms += [t for t in _TERM.findall(f.read_text(encoding="utf-8")) if t not in _COMMON]
+    except OSError:
+        pass
+    months = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Sept", "Oct", "Nov",
+              "Dec", "January", "February", "March", "April", "June", "July", "August",
+              "September", "October", "November", "December"}
+
+    def jargon(t: str) -> bool:  # acronyms, CamelCase, digits: what whisper gets wrong
+        upper = sum(c.isupper() for c in t)
+        return any(c.isdigit() for c in t) or (upper >= 2 and not (t.isupper() and len(t) >= 6))
+
+    terms = [t for t in terms if t not in months and not (t.isalpha() and t.isupper() and len(t) >= 6)]
+    terms = [t for t in terms if jargon(t)] + [t for t in terms if not jargon(t)]
+    seen, out, size = set(), [], 0
+    for t in terms:
+        if t.lower() in seen:
+            continue
+        seen.add(t.lower())
+        if size + len(t) + 2 > limit_chars:
+            break
+        out.append(t)
+        size += len(t) + 2
+    return ", ".join(out)
+
+
 class STT:
     def __init__(self, cfg: dict, utterances: asyncio.Queue, transcript, on_entry, on_ready):
         self.model = cfg["stt"]["model"]
         self.language = cfg["stt"].get("language") or None
+        self.vocab = cfg["stt"].get("vocabulary", "")
+        self.glossary = build_glossary(self.vocab)
+        self._gloss_words = set(_norm(self.glossary).split())
         self.q = utterances
         self.transcript = transcript
         self.on_entry = on_entry
@@ -45,7 +88,8 @@ class STT:
         import mlx_whisper
         r = mlx_whisper.transcribe(audio, path_or_hf_repo=self.model, language=self.language,
                                    condition_on_previous_text=False, verbose=None,
-                                   compression_ratio_threshold=2.0, no_speech_threshold=0.5)
+                                   compression_ratio_threshold=2.0, no_speech_threshold=0.5,
+                                   initial_prompt=(self.glossary or None))
         kept, worst = [], 0.0
         for s in r.get("segments") or []:
             t = (s.get("text") or "").strip()
@@ -70,6 +114,11 @@ class STT:
             return ""
         n = _norm(text)
         if not n:
+            return ""
+        # Whisper sometimes "transcribes" its glossary prompt on noise; drop that.
+        words = n.split()
+        if self._gloss_words and len(words) >= 3 and \
+                sum(w in self._gloss_words for w in words) / len(words) > 0.8:
             return ""
         if rms < RMS_QUIET and (n in PHANTOMS or len(n) < 4):
             return ""
