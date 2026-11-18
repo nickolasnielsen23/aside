@@ -1,6 +1,6 @@
 [llm]
 model = "claude-sonnet-5-5"
-effort = "low"          # ask/screen/typed
+effort = "medium"       # ask/screen/typed (medium: fewer math slips, same speed as low in tests)
 deeper_effort = "high"  # deeper
 thinking = "adaptive"   # "off" = fastest replies, less careful on hard problems
 max_tokens = 4000
@@ -14,7 +14,7 @@ mic_device = ""         # "" = default input
 [stt]
 model = "mlx-community/whisper-large-v3-turbo"
 language = "en"
-vocabulary = "Reynolds, Nusselt, Prandtl, Bernoulli, Navier-Stokes, NPSH, enthalpy, entropy, isentropic, LeetCode, Big O"  # extra spelling hints for whisper; your profile/ terms are added automatically
+vocabulary = "Reynolds, Nusselt, Prandtl, Bernoulli, Navier-Stokes, NPSH, enthalpy, entropy, isentropic, LeetCode, Big O, Abaqus, ANSYS, SolidWorks, MATLAB, Simulink, COMSOL, CFD, FEA"  # extra spelling hints for whisper; your profile/ terms are added automatically
 
 [screen]
 capture_display = 1     # the monitor you share

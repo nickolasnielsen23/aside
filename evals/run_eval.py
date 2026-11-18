@@ -12,15 +12,19 @@ sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(HERE))
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--name", required=True); ap.add_argument("--prompt"); ap.add_argument("--questions", default=str(HERE / "questions.jsonl"))
-ap.add_argument("--concurrency", type=int, default=4); ap.add_argument("--only", help="comma list of ids")
+ap.add_argument("--with-profile", action="store_true", help="include profile/ (write results somewhere private)"); ap.add_argument("--effort", help="override llm.effort from config.toml"); ap.add_argument("--concurrency", type=int, default=4); ap.add_argument("--only", help="comma list of ids")
 args = ap.parse_args()
 
 import aside.llm as llm   # noqa: E402
 llm.CONTEXT_PATH = Path(tempfile.mkdtemp()) / "no_context.md"
+# Leave profile/ (the user's resume) out unless asked: keeps runs comparable and results shareable.
+if not args.with_profile:
+    llm.PROFILE_DIR = Path(tempfile.mkdtemp()) / "no_profile"
 if args.prompt: llm.PROMPT_PATH = Path(args.prompt).resolve()
 from aside.config import load_config  # noqa: E402
 from codeexec import run_tests        # noqa: E402
 cfg = load_config()
+if args.effort: cfg["llm"]["effort"] = args.effort
 
 async def one_turn(a, mode, transcript, image, typed):
     for attempt in (0, 1):

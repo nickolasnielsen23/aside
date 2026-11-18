@@ -171,3 +171,20 @@ The repeat shows v2 and v4 are statistically indistinguishable on set-1 correctn
 **Adopt v4** (`evals/prompt_candidates/v4.md`): best combined result (set 1 glanceable 75-81%, set 2 glanceable 100%, pass@1 100%, complexity/edge-case coverage up, lower p90 latency) with correctness equal to every other candidate within noise. If you want the smallest possible change that only helps tutoring, v2 is the safe subset (it is v4 minus the conditional coding section); v3 is not recommended. The coding section is conditional and general-purpose, so tutoring/meeting answers keep the bold-line-then-bullets style. `prompts/system.md` has not been touched; apply with `cp evals/prompt_candidates/v4.md prompts/system.md`.
 
 Limitations: single run per cell (n=41 and n=16 items), LLM judge with a custom rubric, items written by the same toolchain that built the judge's key points (a few key points could themselves be debatable), Python-only execution grading, the tutoring scenarios are scripted transcripts, and no real STT output or real screenshots were used.
+
+
+## Addendum: v5/v6 and effort (Nov 18)
+
+v5 = v4 + hard 90-word limit, max 3 one-line bullets, resume-honesty rules. Same 57 scenarios, no profile loaded.
+
+| run | correctness (eng / coding) | glanceable | flagged wrong | words | pass@1 | TTFT p50 / p90 |
+|---|---|---|---|---|---|---|
+| v4, effort low | 1.90 / 1.90 | 81% / 100% | 6 / 2 | 134 / 122 | 8/8 | 0.73 s |
+| v5, effort low | 1.88 / **2.00** | **98% / 100%** | 4 / 0 | 106 / 94 | 8/8 | 0.95 / 1.53 s |
+| v5, effort medium (eng) | **1.96** / - | 98% / - | **2** / - | 104 / - | - | 0.86 / 1.55 s |
+
+Medium effort halved the arithmetic slips with no measurable latency or cost penalty, so it is now the default.
+v6 adds resume-only rules (timeline order, behavioral fit, "walk me through" depth, no inferred facts); it changes
+nothing for engineering/coding questions. Audio replay of a synthetic propulsion interview with the resume loaded
+(v6, medium): 79% glanceable, TTFT p50 0.57 s, correctness 1.68-1.84 across runs (noise on 19 items), 0-1 minor
+profile inferences ("junior"). Replay details are in gitignored evals/private/ because they quote the resume.

@@ -65,7 +65,7 @@ Test without spending credits: `ASIDE_FAKE_LLM=1 ./run.sh` returns a canned answ
 
 ## Evals
 
-`evals/` holds a test set of 57 engineering and coding-interview scenarios (scripted transcripts, on-screen problems, follow-up chains, Python answers executed against hidden tests) and an Opus-graded scorer. Results and the prompt comparison are in `evals/report.md`. The current `prompts/system.md` is candidate v4; the original is `evals/prompt_candidates/v1.md`. Re-run after changing the prompt with `evals/run_all.sh` (costs a few dollars of API credit).
+`evals/` holds a test set of 57 engineering and coding-interview scenarios (scripted transcripts, on-screen problems, follow-up chains, Python answers executed against hidden tests) and an Opus-graded scorer. Results and the prompt comparison are in `evals/report.md`. The current `prompts/system.md` is candidate v6 (v4 plus length, resume-honesty and timeline rules), run at `effort = "medium"`; the original is `evals/prompt_candidates/v1.md`. Re-run after changing the prompt with `evals/run_all.sh` (costs a few dollars of API credit).
 
 `evals/replay.py` runs **audio** through the full pipeline (VAD → whisper → simulated Ask presses chosen by Haiku → answers), then `evals/score_replay.py` grades it (WER, question detection, correctness, glanceability, and any claim about you not supported by `profile/`). Give it two aligned tracks (`--them them.wav --me me.wav`) or any single recording (`--audio interview.mp4`, all treated as the other side). Runs that involve your profile write to `evals/private/` (gitignored).
 
