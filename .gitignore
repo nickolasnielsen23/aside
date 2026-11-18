@@ -1,0 +1,10 @@
+.env
+config.toml
+.venv/
+helper/.build/
+__pycache__/
+*.pyc
+.DS_Store
+
+# your private session context (resume, notes, ...)
+context.md

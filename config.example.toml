@@ -1,0 +1,26 @@
+[llm]
+model = "claude-sonnet-5-5"
+effort = "low"          # ask/screen/typed
+deeper_effort = "high"  # deeper
+thinking = "adaptive"   # "off" = fastest replies, less careful on hard problems
+max_tokens = 4000
+transcript_seconds = 300
+
+[audio]
+system_apps = []        # e.g. ["us.zoom.xos"]; empty = all system audio
+mic = true
+mic_device = ""         # "" = default input
+
+[stt]
+model = "mlx-community/whisper-large-v3-turbo"
+language = "en"
+
+[screen]
+capture_display = 1     # the monitor you share
+
+[server]
+port = 8765
+open_window = true      # open Chrome --app window on launch
+
+[overlay]
+enabled = false   # floating window hidden from screen sharing (⌃⌥H to show/hide)

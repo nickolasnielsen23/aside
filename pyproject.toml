@@ -1,0 +1,18 @@
+[project]
+name = "aside"
+version = "0.1.0"
+description = "Local live-call assistant"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic",
+    "aiohttp",
+    "numpy",
+    "sounddevice",
+    "mlx-whisper",
+    "webrtcvad-wheels",
+    "pillow",
+    "python-dotenv",
+]
+
+[tool.uv]
+package = false

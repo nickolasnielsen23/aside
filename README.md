@@ -1,0 +1,70 @@
+# Aside
+
+A private, real-time assistant for live calls (tutoring, meetings, anything). It listens to the call and your mic, transcribes **locally** with Whisper, and when you press a hotkey it sends the last couple of minutes of conversation plus a screenshot of the monitor you're sharing to Claude. The answer streams into a window on your *other* monitor.
+
+No stealth tricks: you share one monitor (or one window) in Zoom/Meet, and Aside lives on the monitor you don't share. Nothing about it appears in the call.
+
+## Setup (once)
+
+1. **API key.** Claim your Max plan's monthly API credit at claude.ai → Settings → Billing → API credits → *Link organization*, then create a key in the Claude Console. Put it in a file named `.env` in this folder:
+   ```
+   ANTHROPIC_API_KEY=sk-ant-...
+   ```
+2. **Run it:**
+   ```bash
+   ./run.sh
+   ```
+   The first run builds the Swift helper and downloads the Whisper model (~1.6 GB, one time).
+3. **Permissions.** macOS will ask for **Screen Recording** (screenshots + call audio) and **Microphone** for the app you launched it from (Terminal, iTerm, …). Grant both, then restart Aside. Hotkeys need no extra permission.
+
+## Using it
+
+1. Start your call. Share your **main monitor** (the Dell) or a single window on it.
+2. Run `./run.sh` — a window opens; drag it to the MacBook screen.
+3. When a question comes up, press a hotkey (works from any app, including while Zoom is focused):
+
+| Hotkey | What it does |
+|---|---|
+| ⌃⌥A | **Ask** — answer what was just said (transcript + screenshot) |
+| ⌃⌥S | **Screen** — explain/solve what's on the shared screen |
+| ⌃⌥D | **Deeper** — go deeper on the last answer |
+| ⌃⌥X | **Clear** |
+
+You can also type a question into the box at the bottom of the window.
+
+**Follow-ups:** every question includes your last few answers and the last 5 minutes of conversation, so "wait, why is that?" gets answered in context. ⌃⌥X (Clear) wipes that memory for a fresh topic.
+
+**Context:** click **Context** to paste background for the call — who you're talking with, the course and textbook, your notes, a problem set, a resume and job description. It's sent with every question and saved in `context.md` (private; not in git).
+
+Transcript lines are tagged **Them** (call audio) and **Me** (your mic). Click either dot in the status bar to pause that source.
+
+## Invisible overlay (optional)
+
+Set `[overlay] enabled = true` in `config.toml` to get a floating Aside panel that sits on top of everything (including Zoom) but is **excluded from screen capture**. Tested on this Mac (macOS 26.6): 0 pixels of it appear in `screencapture`, ScreenCaptureKit screenshots, or a continuous ScreenCaptureKit stream (what Zoom/Meet use), while an unprotected control window shows fully.
+
+- ⌃⌥H shows/hides it. Drag by the strip at the top; resize from the edges; it remembers where you put it.
+- It doesn't steal focus from Zoom when it appears; click its text box to type.
+- **Verify once with your own setup before relying on it:** start a Zoom meeting alone, share your screen, start a local recording, show the overlay, then watch the recording.
+
+## Settings
+
+`config.toml` (created on first run):
+- `screen.capture_display` — which monitor to screenshot (1 = main). Run `helper/.build/release/aside-helper displays` to list them.
+- `llm.model` — default `claude-sonnet-5-5`. `llm.effort` — `low` is fastest; raise to `medium` if answers feel shallow. `llm.thinking = "off"` for maximum speed.
+- `audio.system_apps` — e.g. `["us.zoom.xos"]` to capture only Zoom's audio (ignores music/notifications).
+
+The answer style lives in `prompts/system.md`. Edit it any time; changes apply on the next hotkey press, no restart needed.
+
+## Cost
+
+Transcription is local and free. Each hotkey press costs roughly 1–2¢ on Sonnet 5.5 (screenshot + transcript in, short answer out); the running total shows in the status bar. The $100 monthly Max credit covers a few hundred hours of normal use.
+
+Test without spending credits: `ASIDE_FAKE_LLM=1 ./run.sh` returns a canned answer.
+
+## Evals
+
+`evals/` holds a test set of 57 engineering and coding-interview scenarios (scripted transcripts, on-screen problems, follow-up chains, Python answers executed against hidden tests) and an Opus-graded scorer. Results and the prompt comparison are in `evals/report.md`. The current `prompts/system.md` is candidate v4; the original is `evals/prompt_candidates/v1.md`. Re-run after changing the prompt with `evals/run_all.sh` (costs a few dollars of API credit).
+
+## Privacy note
+
+Audio never leaves your Mac — only the transcribed text and the screenshot go to Claude when you press a hotkey. Transcribing a call can count as recording in some places (all-party-consent states), so mention it when that matters, or set `audio.mic = false` / pause **Them** and use screen-only mode.
