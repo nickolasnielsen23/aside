@@ -107,6 +107,9 @@ final class OverlayPanel: NSPanel {
 
 final class DragStrip: NSView {
     override var mouseDownCanMoveWindow: Bool { true }
+    // Borderless non-activating panels ignore mouseDownCanMoveWindow; drag explicitly.
+    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func draw(_ dirtyRect: NSRect) {
         NSColor(white: 1, alpha: 0.28).setFill()
         NSBezierPath(roundedRect: NSRect(x: bounds.midX - 18, y: bounds.midY - 1.5, width: 36, height: 3),
@@ -165,7 +168,7 @@ func runOverlay(_ rest: [String]) -> Never {
     fx.autoresizingMask = [.width, .height]
     panel.contentView = fx
 
-    let stripH: CGFloat = 14
+    let stripH: CGFloat = 20
     let strip = DragStrip(frame: NSRect(x: 0, y: fx.bounds.height - stripH, width: fx.bounds.width, height: stripH))
     strip.autoresizingMask = [.width, .minYMargin]
 

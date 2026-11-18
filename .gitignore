@@ -8,3 +8,7 @@ __pycache__/
 
 # your private session context (resume, notes, ...)
 context.md
+# your resume / background (sent to Claude with each question, never committed)
+profile/
+# eval runs that include your resume/profile content
+evals/private/

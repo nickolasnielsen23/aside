@@ -34,6 +34,8 @@ You can also type a question into the box at the bottom of the window.
 
 **Follow-ups:** every question includes your last few answers and the last 5 minutes of conversation, so "wait, why is that?" gets answered in context. ⌃⌥X (Clear) wipes that memory for a fresh topic.
 
+**About you (profile):** put your resume and any background (projects, team work, talking points) as `.md` or `.txt` files in `profile/`. Everything there is sent with every question, so "walk me through your SpaceX internship" gets first-person talking points built only from what's actually in your profile; Aside is instructed never to invent experience. The folder is gitignored. Edits apply on the next question.
+
 **Context:** click **Context** to paste background for the call — who you're talking with, the course and textbook, your notes, a problem set, a resume and job description. It's sent with every question and saved in `context.md` (private; not in git).
 
 Transcript lines are tagged **Them** (call audio) and **Me** (your mic). Click either dot in the status bar to pause that source.

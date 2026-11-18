@@ -17,7 +17,8 @@ import anthropic
 
 ROOT = Path(__file__).resolve().parent.parent
 PROMPT_PATH = ROOT / "prompts" / "system.md"
-CONTEXT_PATH = ROOT / "context.md"   # user-written background, gitignored
+CONTEXT_PATH = ROOT / "context.md"   # per-session notes from the Context box, gitignored
+PROFILE_DIR = ROOT / "profile"       # resume / about-me files (*.md, *.txt), gitignored
 
 # USD per million tokens: (input, output, cache read). Cache writes bill at 1.25x input.
 PRICES = {
@@ -51,6 +52,8 @@ class Assistant:
         self._prompt_mtime = 0.0
         self._ctx = ""
         self._ctx_mtime = -1.0
+        self._profile = ""
+        self._profile_key: tuple = ()
         # Earlier answers this session: [{"mode", "typed", "text"}], oldest first.
         self._history: list[dict] = []
 
@@ -68,6 +71,29 @@ class Assistant:
         except OSError:
             self._ctx = ""
         return self._ctx
+
+    def get_profile(self) -> str:
+        """All profile/*.md and *.txt files, concatenated (re-read when any changes)."""
+        try:
+            files = sorted(p for p in PROFILE_DIR.iterdir()
+                           if p.suffix.lower() in (".md", ".txt") and not p.name.startswith("."))
+        except OSError:
+            files = []
+        key = tuple((f.name, f.stat().st_mtime) for f in files)
+        if key != self._profile_key:
+            parts = []
+            for f in files:
+                try:
+                    parts.append(f.read_text(encoding="utf-8").strip())
+                except OSError:
+                    pass
+            self._profile = "\n\n".join(p for p in parts if p)
+            self._profile_key = key
+        return self._profile
+
+    def profile_files(self) -> list[str]:
+        self.get_profile()
+        return [name for name, _ in self._profile_key]
 
     def set_context(self, text: str) -> None:
         CONTEXT_PATH.write_text(text.strip() + ("\n" if text.strip() else ""), encoding="utf-8")
@@ -100,6 +126,12 @@ class Assistant:
 
     def _system_blocks(self) -> list[dict]:
         blocks = [{"type": "text", "text": self._system_prompt()}]
+        profile = self.get_profile().strip()
+        if profile:
+            # Stable across the whole session: its own cache breakpoint.
+            blocks.append({"type": "text", "cache_control": {"type": "ephemeral"}, "text":
+                           "ABOUT THE USER (their resume and background; the only source for "
+                           "anything about their own experience):\n" + profile})
         ctx = self.get_context().strip()
         if ctx:
             blocks.append({"type": "text", "text":
