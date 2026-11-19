@@ -74,9 +74,16 @@ run.sh                 builds helper if needed, then `uv run python -m aside`
 Server → client:
 - `{"type":"status","listening":{"them":bool,"me":bool},"model":str,"capture_display":int,"hotkeys":{"ask":"⌃⌥A",...},"stt_ready":bool}`
 - `{"type":"transcript","speaker":"them"|"me","text":str,"ts":float}`
+- `{"type":"transcript_partial","speaker":"them"|"me","text":str,"ts":float}`: live text of an utterance
+  still in progress (re-sent as it grows; `ts` = the utterance's start time, which the final
+  `transcript` entry for it reuses, so a `transcript` with the same speaker and `ts` supersedes it).
+  `text` `""` means discard the partial (utterance dropped/muted/filtered). Partials are never added
+  to transcript history and are re-sent to a client that connects mid-utterance.
 - `{"type":"answer_start","id":int,"mode":str,"typed":str|null}`
 - `{"type":"answer_delta","id":int,"text":str}`
-- `{"type":"answer_end","id":int,"usage":{"input_tokens":int,"output_tokens":int,"cost_usd":float,"model":str,"stop_reason":str}}`
+- `{"type":"answer_end","id":int,"usage":{"input_tokens":int,"output_tokens":int,"cost_usd":float,"model":str,"stop_reason":str,"ttft_s":float,"elapsed_s":float}}`
+  (`ttft_s` = trigger to first `answer_delta`, `elapsed_s` = trigger to `answer_end`, both including
+  the screenshot/transcript settle wait; seconds, 2 decimals)
 - `{"type":"answer_error","id":int,"message":str}`
 - `{"type":"clear"}`
 - `{"type":"session_cost","cost_usd":float}` (running total since launch)
@@ -86,6 +93,17 @@ Client → server:
 - `{"type":"typed","text":str}`  (typed question; include screenshot + recent transcript too)
 - `{"type":"clear"}`
 - `{"type":"toggle","source":"them"|"me"}` (pause/resume a listening source)
+
+Partial transcription (`aside/stt.py`): while an utterance is in progress (>= ~1.5 s) and whisper is
+idle, the audio so far is transcribed as a partial, at a pause of >= ~240 ms or after ~2.7 s of
+unbroken speech (never queued behind final utterances; one whisper call at a time). A partial is cut
+where the final would be cut, so if it covers the whole utterance (speaker stopped, <= ~90 ms
+uncovered) it is reused as the final text with no second whisper pass. Otherwise the utterance is
+transcribed in full as before. Ask/Screen/typed still call `settle()` (ceiling `[stt] settle_timeout`,
+default 4 s); if it hits the ceiling, the latest partials are appended to the transcript sent to Claude
+as the newest line(s), marked "(still speaking, transcript may be incomplete)". `[stt] partials = false`
+disables the feature. A whisper call costs ~1.2 s regardless of audio length (30 s encoder window), so
+transcribing only a tail does not save time.
 
 On connect the server sends `status`, then the last ~50 transcript entries, then the latest
 answer (as start/delta/end) if one exists.
@@ -143,3 +161,14 @@ open_window = true      # open Chrome --app window on launch
   will, explain, walk me through, tell me about) and has >= 4 words broadcasts
   `{"type":"question_cue","text":str}`. UI shows a chip for ~8 s (click = Ask). With `auto_ask`
   on, the server triggers Ask itself, unless an answer is streaming or one started < 10 s ago.
+
+## Hands-free answer controls
+- Extra global hotkeys (helper `hotkeys` mode, same ⌃⌥ modifiers): ⌃⌥↑ `ui_scroll_up`, ⌃⌥↓
+  `ui_scroll_down`, ⌃⌥← `ui_prev`, ⌃⌥→ `ui_next`. Listed in `HOTKEY_LABELS` / `status.hotkeys`.
+- `App.hotkey` broadcasts `ui_*` actions as `{"type":"ui","action":"scroll_up"|"scroll_down"|"prev"|"next"}`.
+  The page scrolls the answer pane by ~70% of its height (smooth) or flips answer history (same as the
+  ←/→ buttons); works in the normal window and `?overlay=1`.
+- UI-only extras: a Copy button on the answer (raw markdown); footer shows `first text X s · done Y s`
+  when `answer_end.usage` has `ttft_s`/`elapsed_s`; `{"type":"transcript_partial","speaker","text","ts"}`
+  renders one dimmed line per speaker at the bottom of the transcript, dropped when the next final
+  `transcript` for that speaker arrives (partials never enter the 200-line history).

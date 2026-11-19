@@ -109,7 +109,8 @@ async def amain():
     app = App(cfg, transcript)
     audio = AudioManager(cfg, utterances, app.set_listening)
     app.audio = audio
-    stt = STT(cfg, utterances, transcript, app.on_transcript, app.set_stt_ready)
+    stt = STT(cfg, utterances, transcript, app.on_transcript, app.set_stt_ready,
+              on_partial=app.on_partial, audio=audio)
 
     port = cfg["server"]["port"]
     runner = web.AppRunner(app.make_web_app())

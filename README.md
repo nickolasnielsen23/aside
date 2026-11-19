@@ -31,6 +31,8 @@ No stealth tricks: you share one monitor (or one window) in Zoom/Meet, and Aside
 | ⌃⌥X | **Clear** (also wipes follow-up memory) |
 | ⌃⌥M | **Mute** both microphones (press again to resume) |
 | ⌃⌥H | Show/hide the invisible overlay |
+| ⌃⌥↑ / ⌃⌥↓ | Scroll the answer (no mouse needed) |
+| ⌃⌥← / ⌃⌥→ | Previous / next answer |
 
 You can also type a question into the box at the bottom of the window.
 

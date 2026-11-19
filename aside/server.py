@@ -116,6 +116,10 @@ class App:
                     and time.monotonic() - self.last_start >= 10):
                 await self.trigger("ask")
 
+    async def on_partial(self, speaker: str, text: str, ts: float):
+        """Live text of an utterance still in progress (text "" = discard); superseded by `transcript`."""
+        await self.broadcast({"type": "transcript_partial", "speaker": speaker, "text": text, "ts": ts})
+
     # ---------- notes / spend / settings ----------
     def _note(self, text: str):
         try:
@@ -222,7 +226,8 @@ class App:
     async def _answer(self, aid: int, mode: str, typed: str | None):
         rec = {"id": aid, "mode": mode, "typed": typed, "text": "", "usage": None, "error": None}
         self.last_answer = rec
-        self.last_start = time.monotonic()
+        t0 = self.last_start = time.monotonic()
+        ttft = None
         await self.broadcast({"type": "answer_start", "id": aid, "mode": mode, "typed": typed})
         try:
             cap = float(self.cfg.get("limits", {}).get("daily_cap_usd", 0) or 0)
@@ -237,16 +242,22 @@ class App:
             if mode != "deeper":
                 shot = loop.run_in_executor(
                     None, screen.capture, self.cfg["screen"]["capture_display"])
+            settled = True
             if self.audio is not None:
-                await self.audio.settle()  # finish transcribing the last thing said
+                settled = await self.audio.settle(float(self.cfg.get("stt", {}).get("settle_timeout", 4.0)))  # finish transcribing the last thing said
+                log.info("settle: %.2fs%s", time.monotonic() - t0, "" if settled else " (hit ceiling)")
             if shot is not None:
                 image = await shot
-            tr = self.transcript.recent(self.cfg["llm"]["transcript_seconds"])
+            tr = self.transcript.recent(self.cfg["llm"]["transcript_seconds"], include_partials=not settled)
             async for kind, payload in self.assistant.answer(mode, tr, image, typed):
                 if kind == "delta":
+                    if ttft is None:
+                        ttft = time.monotonic() - t0
                     rec["text"] += payload
                     await self.broadcast({"type": "answer_delta", "id": aid, "text": payload})
                 elif kind == "done":
+                    payload["ttft_s"] = round(ttft if ttft is not None else time.monotonic() - t0, 2)
+                    payload["elapsed_s"] = round(time.monotonic() - t0, 2)
                     rec["usage"] = payload
                     if os.environ.get("ASIDE_FAKE_COST"):
                         payload["cost_usd"] = float(os.environ["ASIDE_FAKE_COST"])
@@ -285,7 +296,10 @@ class App:
             await self.clear()
         elif action == "mute":
             await self.toggle_mute()
-        else:
+        elif action.startswith("ui_"):
+            # Pure UI actions (scroll / flip answers) are handled by the page.
+            await self.broadcast({"type": "ui", "action": action[3:]})
+        elif action in ("ask", "screen", "deeper"):
             await self.trigger(action)
 
     # ---------- http ----------
@@ -301,6 +315,9 @@ class App:
         await ws.send_str(json.dumps(self.status_msg()))
         for e in self.transcript.last(50):
             await ws.send_str(json.dumps({"type": "transcript", **e}))
+        for p in list(self.transcript.partials.values()):
+            await ws.send_str(json.dumps({"type": "transcript_partial", "speaker": p["speaker"],
+                                          "text": p["text"], "ts": p["ts"]}))
         la = self.last_answer
         if la:
             await ws.send_str(json.dumps({"type": "answer_start", "id": la["id"], "mode": la["mode"],

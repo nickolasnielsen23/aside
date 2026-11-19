@@ -14,6 +14,7 @@ mic_device = ""         # "" = default input
 [stt]
 model = "mlx-community/whisper-large-v3-turbo"
 language = "en"
+partials = false      # live transcription while someone talks (shows a live line; did not reliably speed up Ask in tests)
 vocabulary = "Reynolds, Nusselt, Prandtl, Bernoulli, Navier-Stokes, NPSH, enthalpy, entropy, isentropic, LeetCode, Big O, Abaqus, ANSYS, SolidWorks, MATLAB, Simulink, COMSOL, CFD, FEA"  # extra spelling hints for whisper; your profile/ terms are added automatically
 
 [screen]

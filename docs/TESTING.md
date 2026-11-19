@@ -12,7 +12,7 @@ Covers the VAD segmenter (utterance boundaries, minimum speech, >15 s split at t
 frame, flush), `collapse_repeats` and `build_glossary`, `Transcript`, screen downscaling
 (`screencapture` is stubbed), and `Assistant` request building against a stub Anthropic client
 (system blocks, profile/context, memory digest, effort/thinking/fallback params, cost math,
-refusals, error mapping). Takes about a second. Tests use synthetic tones (webrtcvad treats
+refusals, error mapping). Partial transcription (`tests/test_partials.py`) runs against a fake whisper. Takes about a second. Tests use synthetic tones (webrtcvad treats
 them as speech), so no audio devices or `say` are needed.
 
 ## Self-test

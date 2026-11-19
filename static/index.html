@@ -117,6 +117,10 @@ button:disabled { opacity: .4; cursor: default; }
 #ans-foot { margin-top: 14px; font-size: 14px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 #ans-foot .warn { color: var(--warn); }
 
+#ans-copy { position: sticky; float: right; top: 0; margin: -8px -14px 0 8px; font-size: 12px; padding: 2px 9px; opacity: .6; z-index: 2; }
+#ans-copy:hover, #ans-copy:focus-visible { opacity: 1; }
+html.ov #ans-copy { font-size: 11px; padding: 1px 6px; margin: -6px -6px 0 6px; }
+.tl.partial { font-style: italic; opacity: .6; }
 /* transcript */
 #tr-wrap { flex: 3 1 0; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border); background: var(--panel); }
 #tr-wrap.collapsed { flex: 0 0 auto; }
@@ -144,6 +148,8 @@ button:disabled { opacity: .4; cursor: default; }
 #status .src { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px; background: none; border: 0; color: var(--text-dim); cursor: pointer; }
 #status .src:hover { color: var(--text); }
 #status .grow { flex: 1; }
+#keys { flex: 1 1 auto; text-align: right; line-height: 1.5; }
+#keys span { white-space: nowrap; margin-left: 10px; }
 .fs button { padding: 1px 7px; }
 
 #ctx-ov { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
@@ -229,6 +235,7 @@ html.ov #conn span#conn-txt { display: none; }
 
 <div id="answer" aria-live="polite">
   <div id="ans-inner">
+    <button id="ans-copy" title="Copy this answer as markdown" hidden>Copy</button>
     <div id="placeholder">Waiting for a question.<br>Press the Ask hotkey, or type below.</div>
     <div id="ans-body" hidden></div>
     <div id="ans-err"></div>
@@ -406,12 +413,32 @@ if (OVERLAY) document.documentElement.classList.add('ov');
       if (a.state === 'done' && a.usage) {
         var u = a.usage;
         foot = esc(u.model || '') + ' &middot; ' + (u.input_tokens || 0) + ' in / ' + (u.output_tokens || 0) + ' out &middot; ' + fmtCost(u.cost_usd);
+        var tm = [];
+        if (typeof u.ttft_s === 'number') tm.push('first text ' + u.ttft_s.toFixed(1) + ' s');
+        if (typeof u.elapsed_s === 'number') tm.push('done ' + u.elapsed_s.toFixed(1) + ' s');
+        if (tm.length) foot += ' &middot; ' + tm.join(' &middot; ');
         if (u.stop_reason === 'max_tokens') foot += ' &middot; <span class="warn">cut off at token limit</span>';
       }
       $('ans-foot').innerHTML = foot;
     }
+    $('ans-copy').hidden = !(a && a.text);
     if (atBottom) elScroll.scrollTop = elScroll.scrollHeight;
   }
+
+  function copyText(txt, done) {
+    function fallback() {
+      var ta = document.createElement('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta); done();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, fallback);
+    else fallback();
+  }
+  $('ans-copy').onclick = function () {
+    var a = currentAnswer(), b = this; if (!a) return;
+    copyText(a.text, function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1200); });
+  };
 
   function scheduleRender(immediate) {
     if (immediate) {
@@ -476,15 +503,36 @@ if (OVERLAY) document.documentElement.classList.add('ov');
 
   /* ---------- transcript ---------- */
   var elTr = $('transcript');
+  var partials = {};
+  function clearPartial(who) { if (partials[who]) { partials[who].remove(); delete partials[who]; } }
+  function onPartial(m) {
+    var who = m.speaker === 'me' ? 'me' : 'them';
+    var text = (m.text || '').trim();
+    if (!text) { clearPartial(who); return; }
+    var atBottom = elTr.scrollHeight - elTr.scrollTop - elTr.clientHeight < 40;
+    var d = partials[who];
+    if (!d) {
+      d = partials[who] = document.createElement('div'); d.className = 'tl partial ' + who;
+      var s = document.createElement('span'); s.className = 'who'; s.textContent = who === 'me' ? 'Me' : 'Them';
+      d.appendChild(s); d.appendChild(document.createTextNode(''));
+    }
+    d.lastChild.nodeValue = text;
+    elTr.appendChild(d);  // keep partials at the very bottom
+    if (atBottom) elTr.scrollTop = elTr.scrollHeight;
+  }
   function addLine(m) {
+    var who0 = m.speaker === 'me' ? 'me' : 'them';
+    clearPartial(who0);
     var atBottom = elTr.scrollHeight - elTr.scrollTop - elTr.clientHeight < 40;
     var d = document.createElement('div');
     var who = m.speaker === 'me' ? 'me' : 'them';
     d.className = 'tl ' + who;
     var s = document.createElement('span'); s.className = 'who'; s.textContent = who === 'me' ? 'Me' : 'Them';
     d.appendChild(s); d.appendChild(document.createTextNode(m.text || ''));
-    elTr.appendChild(d);
-    while (elTr.childNodes.length > MAX_LINES) elTr.removeChild(elTr.firstChild);
+    var firstPartial = elTr.querySelector('.partial');  // partials stay pinned at the bottom
+    if (firstPartial) elTr.insertBefore(d, firstPartial); else elTr.appendChild(d);
+    var fin = elTr.querySelectorAll('.tl:not(.partial)');
+    for (var i = 0; fin.length - i > MAX_LINES; i++) elTr.removeChild(fin[i]);
     if (atBottom) elTr.scrollTop = elTr.scrollHeight;
   }
   function toggleTr() {
@@ -495,6 +543,16 @@ if (OVERLAY) document.documentElement.classList.add('ov');
   $('tr-head').onclick = toggleTr;
   $('tr-head').onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleTr(); } };
   if (lsGet(TRK) === '1' || (OVERLAY && lsGet(TRK) === null)) { $('tr-wrap').classList.add('collapsed'); $('tr-head').setAttribute('aria-expanded', 'false'); }
+
+  /* ---------- hands-free ui actions (global hotkeys) ---------- */
+  function onUi(action) {
+    if (action === 'scroll_up' || action === 'scroll_down') {
+      var d = Math.round(elScroll.clientHeight * 0.7) * (action === 'scroll_up' ? -1 : 1);
+      elScroll.scrollBy({ top: d, behavior: 'smooth' });
+    } else if (action === 'prev') $('prev').click();
+    else if (action === 'next') $('next').click();
+  }
+  window.asideUi = onUi;
 
   /* ---------- status ---------- */
   var KEY_NAMES = { ask: 'Ask', screen: 'Screen', deeper: 'Deeper', clear: 'Clear', mute: 'Mute' };
@@ -511,8 +569,12 @@ if (OVERLAY) document.documentElement.classList.add('ov');
     ['src-them', 'src-me'].forEach(function (id) { $(id).style.opacity = m.muted ? '.5' : ''; });
     var hk = m.hotkeys || {};
     if (hk.ask) cueKey = hk.ask;
-    $('keys').textContent = ['ask', 'screen', 'deeper', 'clear', 'mute'].filter(function (k) { return hk[k]; })
-      .map(function (k) { return hk[k] + ' ' + KEY_NAMES[k]; }).join(' · ');
+    var parts = ['ask', 'screen', 'deeper', 'clear', 'mute'].filter(function (k) { return hk[k]; })
+      .map(function (k) { return hk[k] + ' ' + KEY_NAMES[k]; });
+    // compact arrow keys: "⌃⌥↑↓ scroll", "⌃⌥←→ answers"
+    if (hk.ui_scroll_up && hk.ui_scroll_down) parts.push(hk.ui_scroll_up.replace('↑', '') + '↑↓ scroll');
+    if (hk.ui_prev && hk.ui_next) parts.push(hk.ui_prev.replace('←', '') + '←→ answers');
+    $('keys').innerHTML = parts.map(function (p) { return '<span>' + esc(p) + '</span>'; }).join('');
   }
 
   /* ---------- websocket ---------- */
@@ -530,6 +592,8 @@ if (OVERLAY) document.documentElement.classList.add('ov');
       case 'status': onStatus(m); break;
       case 'context': ctxText = typeof m.text === 'string' ? m.text : ''; renderCtxStat(); if (ctxOpen()) { $('ctx-text').value = ctxText; ctxCount(); } break;
       case 'transcript': addLine(m); break;
+      case 'transcript_partial': onPartial(m); break;
+      case 'ui': onUi(m.action); break;
       case 'answer_start': onStart(m); break;
       case 'answer_delta': onDelta(m); break;
       case 'answer_end': onEnd(m); break;
@@ -548,7 +612,7 @@ if (OVERLAY) document.documentElement.classList.add('ov');
     try { sock = new WebSocket('ws://' + location.host + '/ws'); }
     catch (e) { scheduleReconnect(); return; }
     ws = sock;
-    sock.onopen = function () { retry = 0; setConn('ok', 'connected'); elTr.textContent = ''; /* server replays recent lines */ };
+    sock.onopen = function () { retry = 0; setConn('ok', 'connected'); elTr.textContent = ''; partials = {}; /* server replays recent lines */ };
     sock.onmessage = function (ev) {
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       try { handle(m); } catch (e) { console.error('aside: handler error', e); }

@@ -19,6 +19,7 @@ END_SILENCE_FRAMES = 23     # ~700 ms
 MAX_UTT_FRAMES = 15000 // FRAME_MS  # past 15 s, split at the quietest point (long chunks make whisper loop)
 SPLIT_WINDOW = 2500 // FRAME_MS     # look for that quiet point in the last 2.5 s
 MIN_SPEECH_FRAMES = 14      # ~420 ms of speech
+QUIET_WINDOW = 12           # partial snapshots cut at the quietest frame of the last ~360 ms
 
 HELPER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                       "helper", ".build", "release", "aside-helper")
@@ -67,6 +68,23 @@ class Segmenter:
         self.start_ts = start
         self.speech = len(tail)
 
+    def snapshot(self):
+        """In-progress utterance so far as (pcm, start_ts, n_frames), cut where the final
+        transcription would cut (before trailing silence) or else at the quietest recent
+        frame so a partial doesn't end mid-word. None if nothing worth transcribing."""
+        if not self.active or self.speech < MIN_SPEECH_FRAMES:
+            return None
+        n = len(self.frames)
+        if self.silence > 0:
+            cut = n - self.silence
+        else:
+            win = self.frames[-QUIET_WINDOW:]
+            energy = [int(np.abs(np.frombuffer(f, dtype=np.int16)).mean()) for f in win]
+            cut = n - len(win) + int(np.argmin(energy)) + 1
+        if cut <= 0:
+            return None
+        return b"".join(self.frames[:cut]), self.start_ts, cut, self.silence
+
     def flush(self) -> list:
         """Close the in-progress utterance now (used when a hotkey is pressed)."""
         out: list = []
@@ -114,6 +132,8 @@ class AudioManager:
         self.segs = {"them": Segmenter(2), "me": Segmenter(3)}  # stricter VAD on the room mic
         self._tasks: list[asyncio.Task] = []
         self._proc = None
+        self.transcript = None   # set by STT (partials live on the Transcript)
+        self.pending: set = set()  # (source, ts) of utterances queued/being transcribed
 
     def start(self):
         self._tasks.append(asyncio.create_task(self._system_loop()))
@@ -153,23 +173,30 @@ class AudioManager:
             self.listening[source] = val
             self._publish()
 
-    async def settle(self, timeout: float = 4.0):
+    async def settle(self, timeout: float = 4.0) -> bool:
         """Flush half-finished speech and wait (briefly) until it's transcribed,
-        so a hotkey pressed right after a question still includes that question."""
+        so a hotkey pressed right after a question still includes that question.
+        Returns False if the wait hit the ceiling. Utterances that already have a partial
+        transcript only need their short tail transcribed (see STT._finalize)."""
         for source, seg in self.segs.items():
             if not self.paused[source]:
                 for pcm, ts in seg.flush():
-                    self.q.put_nowait((source, pcm, ts))
+                    self._enqueue(source, pcm, ts)
         try:
             await asyncio.wait_for(self.q.join(), timeout)
+            return True
         except asyncio.TimeoutError:
-            pass
+            return False  # caller may fall back to the latest partial text
+
+    def _enqueue(self, source: str, pcm: bytes, ts: float):
+        self.pending.add((source, ts))
+        self.q.put_nowait((source, pcm, ts))
 
     def _feed(self, source: str, data: bytes):
         if self.paused[source]:
             return
         for pcm, ts in self.segs[source].feed(data):
-            self.q.put_nowait((source, pcm, ts))
+            self._enqueue(source, pcm, ts)
 
     async def _system_loop(self):
         backoff = 2.0
