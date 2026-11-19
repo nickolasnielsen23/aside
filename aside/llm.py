@@ -191,16 +191,8 @@ class Assistant:
 
     # -- main entry --------------------------------------------------------
 
-    async def answer(self, mode: str, transcript: str, image_jpeg: bytes | None,
-                     typed: str | None = None):
-        client = self._client_or_raise()
-
-        if mode == "deeper" and not self._history:
-            mode = "ask"  # nothing to go deeper on yet
-        # Every request is a fresh single turn; follow-up context comes from the transcript
-        # and the earlier-answers digest, so nothing has to be replayed.
-        messages = [{"role": "user", "content": self._user_content(mode, transcript, image_jpeg, typed)}]
-
+    def _build_params(self, mode: str, messages: list[dict]) -> dict:
+        """Request params shared by real answers and prewarm (everything except the messages)."""
         deeper = mode == "deeper"
         params: dict = {
             "model": self.model,
@@ -219,6 +211,52 @@ class Assistant:
             if self.model in FALLBACK_MODELS:
                 params["betas"] = [FALLBACK_BETA]
                 params["fallbacks"] = "default"
+        return params
+
+    def remember(self, mode: str, typed: str | None, text: str) -> None:
+        """Commit an answer to follow-up memory (for answer(..., remember=False) callers)."""
+        if text:
+            self._history.append({"mode": mode, "typed": typed, "text": text})
+            self._history = self._history[-MEMORY:]
+
+    async def prewarm(self) -> dict:
+        """Write the prompt cache without generating: max_tokens=0, non-streaming, same prefix
+        (model, system blocks, thinking, effort, betas) as a real ask. Returns a usage dict."""
+        client = self._client_or_raise()
+        params = self._build_params("ask", [{"role": "user", "content": "warm-up"}])
+        params["max_tokens"] = 0
+        try:
+            if "betas" in params:
+                final = await client.beta.messages.create(**params)
+            else:
+                final = await client.messages.create(**params)
+        except anthropic.AuthenticationError as e:
+            raise RuntimeError("Claude rejected the API key. Check ANTHROPIC_API_KEY in .env.") from e
+        except anthropic.APIConnectionError as e:
+            raise RuntimeError("Can't reach the Claude API. Check your internet connection.") from e
+        except anthropic.APIStatusError as e:
+            raise RuntimeError(f"Claude API error {e.status_code}: {_msg(e)}") from e
+        served_by = getattr(final, "model", None) or self.model
+        return {
+            "input_tokens": final.usage.input_tokens,
+            "output_tokens": final.usage.output_tokens,
+            "cache_read_tokens": getattr(final.usage, "cache_read_input_tokens", 0) or 0,
+            "cache_write_tokens": getattr(final.usage, "cache_creation_input_tokens", 0) or 0,
+            "cost_usd": round(self._cost(served_by, final.usage), 5),
+            "model": served_by,
+            "stop_reason": final.stop_reason or "",
+        }
+
+    async def answer(self, mode: str, transcript: str, image_jpeg: bytes | None,
+                     typed: str | None = None, remember: bool = True):
+        client = self._client_or_raise()
+
+        if mode == "deeper" and not self._history:
+            mode = "ask"  # nothing to go deeper on yet
+        # Every request is a fresh single turn; follow-up context comes from the transcript
+        # and the earlier-answers digest, so nothing has to be replayed.
+        messages = [{"role": "user", "content": self._user_content(mode, transcript, image_jpeg, typed)}]
+        params = self._build_params(mode, messages)
 
         try:
             if "betas" in params:
@@ -258,9 +296,8 @@ class Assistant:
         elif stop == "max_tokens":
             yield ("delta", "\n\n_(cut off: hit the max_tokens limit)_")
 
-        if stop != "refusal" and full:
-            self._history.append({"mode": mode, "typed": typed, "text": "".join(full)})
-            self._history = self._history[-MEMORY:]
+        if remember and stop != "refusal" and full:
+            self.remember(mode, typed, "".join(full))
 
         served_by = getattr(final, "model", None) or self.model
         yield ("done", {
@@ -286,7 +323,10 @@ if os.environ.get("ASIDE_FAKE_LLM"):
     import asyncio
 
     class Assistant(Assistant):  # type: ignore[no-redef]
-        async def answer(self, mode, transcript, image_jpeg, typed=None):
+        async def prewarm(self):
+            return None  # never warm the cache in fake mode
+
+        async def answer(self, mode, transcript, image_jpeg, typed=None, remember=True):
             demo = ("**Use Dittus–Boelter for turbulent internal flow.**\n\n"
                     "$$Nu = 0.023\\,Re^{0.8}\\,Pr^{n}$$\n\n"
                     "- $n = 0.4$ heating, $0.3$ cooling\n"
@@ -295,5 +335,7 @@ if os.environ.get("ASIDE_FAKE_LLM"):
             for i in range(0, len(demo), 12):
                 await asyncio.sleep(0.03)
                 yield ("delta", demo[i:i + 12])
+            if remember:
+                self.remember(mode, typed, demo)
             yield ("done", {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0,
                             "model": "fake", "stop_reason": "end_turn"})

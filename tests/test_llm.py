@@ -45,8 +45,17 @@ class FakeClient:
     def __init__(self, chunks=("Hello ", "world"), final=None, exc=None):
         self.calls = []  # (api, params)
         self.chunks, self.final, self.exc = list(chunks), final or final_msg(), exc
-        self.messages = SimpleNamespace(stream=self._mk("messages"))
-        self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._mk("beta")))
+        self.messages = SimpleNamespace(stream=self._mk("messages"), create=self._mkc("messages"))
+        self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._mk("beta"),
+                                                             create=self._mkc("beta")))
+        self.creates = []  # (api, params) for non-streaming requests
+
+    def _mkc(self, api):
+        async def create(**params):
+            self.creates.append((api, params))
+            return final_msg(stop="max_tokens", input_tokens=5, output_tokens=0,
+                             cache_creation_input_tokens=3000)
+        return create
 
     def _mk(self, api):
         def stream(**params):
@@ -339,3 +348,47 @@ def test_fake_llm_env_not_active():
     assert not hasattr(Assistant, "__wrapped__")
     import os
     assert not os.environ.get("ASIDE_FAKE_LLM")
+
+
+# -- prewarm / remember ------------------------------------------------------
+
+@pytest.mark.parametrize("cfg", [
+    {},                                                    # adaptive + fallbacks beta
+    {"thinking": "off", "effort": "low"},                  # between_tools, no beta
+    {"model": "claude-haiku-5-5", "effort": "medium"},     # no fallback beta
+])
+async def test_prewarm_mirrors_real_ask_prefix(env, cfg):
+    (llm.PROFILE_DIR / "me.md").write_text("I am an engineer.", encoding="utf-8")
+    llm.CONTEXT_PATH.write_text("call with Acme", encoding="utf-8")
+    client = FakeClient()
+    a = make(env, client, **cfg)
+    await run(a)
+    usage = await a.prewarm()
+    (api_s, real), (api_w, warm) = client.calls[0], client.creates[0]
+    assert api_s == api_w and not client.calls[1:]         # same namespace, never streamed
+    assert warm["max_tokens"] == 0
+    assert "stream" not in warm
+    for k in ("model", "system", "thinking", "output_config", "betas", "fallbacks"):
+        assert warm.get(k) == real.get(k), k
+    assert any("cache_control" in b for b in warm["system"])
+    assert warm["messages"][0]["role"] == "user" and len(str(warm["messages"])) < 100
+    assert usage["stop_reason"] == "max_tokens"
+    assert usage["cache_write_tokens"] == 3000
+    expect = a._cost("claude-sonnet-5-5", final_msg(
+        input_tokens=5, output_tokens=0, cache_creation_input_tokens=3000).usage)
+    assert usage["cost_usd"] == pytest.approx(expect, rel=1e-3)   # cache write billed at 1.25x
+
+
+async def test_answer_remember_false_then_remember(env):
+    a = make(env)
+    await run_kw(a)
+    assert a._history == []
+    a.remember("ask", None, "Hello world")
+    assert a._history == [{"mode": "ask", "typed": None, "text": "Hello world"}]
+    await run(a)                                           # default still records
+    assert len(a._history) == 2
+
+
+async def run_kw(a):
+    async for _ in a.answer("ask", "[them] hi", None, None, remember=False):
+        pass

@@ -28,7 +28,8 @@ HELPER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 class Segmenter:
     """Feed raw s16le 16 kHz mono bytes; returns finished (pcm, start_ts) utterances."""
 
-    def __init__(self, aggressiveness: int = 2):
+    def __init__(self, aggressiveness: int = 2, end_silence_frames: int | None = None):
+        self.end_silence = end_silence_frames or END_SILENCE_FRAMES
         self.vad = webrtcvad.Vad(aggressiveness)
         self.buf = b""
         self.preroll = collections.deque(maxlen=PREROLL_FRAMES)
@@ -115,7 +116,7 @@ class Segmenter:
                 self.silence = 0
             else:
                 self.silence += 1
-            if self.silence >= END_SILENCE_FRAMES:
+            if self.silence >= self.end_silence:
                 self._finish(out)
             elif len(self.frames) >= MAX_UTT_FRAMES:
                 self._split_quietest(out)
@@ -129,11 +130,14 @@ class AudioManager:
         self.on_status = on_status  # callable(listening: dict)
         self.listening = {"them": False, "me": False}
         self.paused = {"them": False, "me": False}
-        self.segs = {"them": Segmenter(2), "me": Segmenter(3)}  # stricter VAD on the room mic
+        ms = int(cfg.get("stt", {}).get("them_end_silence_ms", 0) or 0)  # 0 = default (700 ms); 500 saved only ~0.1 s
+        self.segs = {"them": Segmenter(2, round(ms / FRAME_MS) if ms else None),
+                     "me": Segmenter(3)}  # stricter VAD on the room mic
         self._tasks: list[asyncio.Task] = []
         self._proc = None
         self.transcript = None   # set by STT (partials live on the Transcript)
         self.pending: set = set()  # (source, ts) of utterances queued/being transcribed
+        self.apple = None          # AppleSTT when [stt] engine = "apple" (replaces VAD + whisper queue)
 
     def start(self):
         self._tasks.append(asyncio.create_task(self._system_loop()))
@@ -151,13 +155,19 @@ class AudioManager:
             return
         self.paused[source] = not self.paused[source]
         self.segs[source].reset()
+        self._apple_paused(source)
         self._publish()
 
     def set_paused(self, paused: bool):
         for source in self.paused:
             self.paused[source] = paused
             self.segs[source].reset()
+            self._apple_paused(source)
         self._publish()
+
+    def _apple_paused(self, source: str):
+        if self.apple is not None and self.paused[source]:
+            asyncio.create_task(self.apple.pause(source))
 
     def muted(self) -> bool:
         return all(self.paused.values())
@@ -178,6 +188,8 @@ class AudioManager:
         so a hotkey pressed right after a question still includes that question.
         Returns False if the wait hit the ceiling. Utterances that already have a partial
         transcript only need their short tail transcribed (see STT._finalize)."""
+        if self.apple is not None:  # streaming engine: just give the in-progress final a moment
+            return await self.apple.settle()
         for source, seg in self.segs.items():
             if not self.paused[source]:
                 for pcm, ts in seg.flush():
@@ -194,6 +206,9 @@ class AudioManager:
 
     def _feed(self, source: str, data: bytes):
         if self.paused[source]:
+            return
+        if self.apple is not None:
+            self.apple.feed(source, data)
             return
         for pcm, ts in self.segs[source].feed(data):
             self._enqueue(source, pcm, ts)
@@ -225,7 +240,11 @@ class AudioManager:
                     self._feed("them", data)
                 await proc.wait()
                 err = await err_task
-                log.error("aside-helper audio exited (%s): %s", proc.returncode, err or "no stderr")
+                if "No display found" in (err or ""):
+                    log.warning("call audio paused: screen is locked or displays are asleep; "
+                                "it resumes automatically after you unlock")
+                else:
+                    log.error("aside-helper audio exited (%s): %s", proc.returncode, err or "no stderr")
             except asyncio.CancelledError:
                 raise
             except Exception as e:

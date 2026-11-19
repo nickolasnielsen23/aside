@@ -172,3 +172,46 @@ open_window = true      # open Chrome --app window on launch
   when `answer_end.usage` has `ttft_s`/`elapsed_s`; `{"type":"transcript_partial","speaker","text","ts"}`
   renders one dimmed line per speaker at the bottom of the transcript, dropped when the next final
   `transcript` for that speaker arrives (partials never enter the 200-line history).
+
+## Speed options: prefetch and cache warm-up (both default off)
+- Settings `prefetch_on_cue` (`[ui]`) and `prewarm` (`[llm]`) added to `settings.values`, `set_settings`
+  and the panel. No new websocket message types; clients see only normal `answer_*` messages.
+- Prefetch: on `question_cue` (auto_ask off, nothing streaming, cap not reached) the server runs a hidden
+  Ask (screenshot + settle + transcript) with `Assistant.answer(..., remember=False)`, buffering deltas.
+  Ask (hotkey/button/cue chip) within 30 s with no new final `them` entry since then adopts it:
+  `answer_start` (ask), the buffer as one `answer_delta`, then live deltas; `ttft_s` is trigger -> first
+  delta; memory/notes recorded once on completion via `Assistant.remember(mode, typed, text)`.
+  Otherwise it is cancelled (new `them` entry, newer cue, other mode, Clear, 30 s expiry) and a normal Ask
+  runs. Prefetch cost is booked to session/today spend when it finishes (a prefetch cancelled
+  mid-stream has no usage, so its partial cost is not counted); discards log a line in the notes.
+- Warm-up: `Assistant.prewarm()` sends a non-streaming `max_tokens=0` request with the same model,
+  system blocks, thinking, effort and betas as a real ask (bills only the cache write/read) and returns
+  usage. The server warms at startup, when model/effort/thinking/profile/context change, and every
+  ~4.5 min only while idle; never with `ASIDE_FAKE_LLM` or once the daily cap is reached.
+
+## Apple streaming transcription (optional engine)
+- `[stt] engine = "whisper" | "apple"` (default `whisper`), `apple_locale = "en-US"`. With `apple`, no VAD segmenter or
+  whisper queue is used: each source's raw PCM (still dropped while that source is paused/muted) is written to its own
+  `aside-helper stt --locale L` process (`aside/apple_stt.py`; restarted with backoff if it dies).
+- Helper protocol: stdin = 16 kHz mono s16le PCM; stdout JSON lines `{"type":"ready"}`,
+  `{"type":"volatile"|"final","text","start","end"}` (audio seconds from stream start; a volatile's `end` is just the
+  amount of audio fed so far), `{"type":"error","message"}`. Progress (model download %) goes to stderr. Uses
+  `SpeechAnalyzer` + `SpeechTranscriber` (`.volatileResults`, `.audioTimeRange`), converts to the analyzer's preferred
+  format with AVAudioConverter if needed, installs the locale model via `AssetInventory` on first use, and exits when the
+  parent dies or stdin closes (after finalizing). No Speech Recognition (TCC) prompt is needed for buffer input.
+- Python: finals (one per sentence/phrase, text carries punctuation) become `Transcript` entries -> `on_entry`
+  (same path as whisper, so question cues/notes work per final); volatiles become `Transcript` partials and
+  `transcript_partial` messages (cleared when the final arrives or the source is paused). Timestamps = wall time of
+  audio-time 0 + `start` (re-anchored after pause gaps).
+- Ask: `AudioManager.settle()` delegates to `AppleSTT.settle()`: wait up to 0.4 s for the in-progress final to land;
+  if a partial is still there it returns False and the server's existing fallback (`recent(include_partials=True)`) uses
+  the latest volatile text marked "(still speaking...)". Apple finals trail the volatile text by ~0.2-0.3 s
+  (fast mode), so Ask often finds the final already in; otherwise it runs on the volatile.
+- Helper flags: `--locale`, `--accurate` (drop `fastResults`; results then arrive in ~4 s bursts, same WER, so
+  `[stt] apple_fast = true` is the default). `contextualStrings` (glossary terms) had no effect on WER in tests and is not used.
+- Measured (`evals/stt_bench.py`, synthetic interview audio, 3 scenarios): whisper WER 2.5% them / 1.9% me, text ~1.7 s
+  (them alone) to ~2.6 s (them+me sharing one worker) after the end of a turn (p50); apple fast WER 9.9% them / 5.8% me
+  (mostly jargon, "MCP"/"Carnot"), final ~0.4-0.9 s p50 (p90 0.9-1.3 s), volatile text complete ~0.2-0.7 s. Default stays
+  whisper.
+- `[stt] them_end_silence_ms` (whisper path; 0 = 700 ms) closes the "them" utterance sooner: 500 saved only ~0.05-0.1 s p50
+  with no WER change and no new mid-sentence splits on the test audio, so the default is unchanged.

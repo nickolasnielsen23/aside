@@ -112,6 +112,14 @@ async def amain():
     stt = STT(cfg, utterances, transcript, app.on_transcript, app.set_stt_ready,
               on_partial=app.on_partial, audio=audio)
 
+    apple = None
+    if cfg["stt"].get("engine", "whisper") == "apple":
+        if os.path.exists(HELPER):
+            from .apple_stt import AppleSTT
+            apple = AppleSTT(cfg, transcript, app.on_transcript, app.set_stt_ready, on_partial=app.on_partial)
+        else:
+            print("WARNING:   stt.engine = \"apple\" needs the helper binary (run ./run.sh); using whisper")
+
     port = cfg["server"]["port"]
     runner = web.AppRunner(app.make_web_app())
     await runner.setup()
@@ -136,7 +144,12 @@ async def amain():
         app.set_stt_ready(True)
         tasks = []
     else:
-        tasks = [asyncio.create_task(stt.run()), asyncio.create_task(run_hotkeys(app.hotkey))]
+        if apple is not None:
+            audio.apple = apple
+            tasks = [asyncio.create_task(apple.run())]
+        else:
+            tasks = [asyncio.create_task(stt.run())]
+        tasks.append(asyncio.create_task(run_hotkeys(app.hotkey)))
         audio.start()
     overlay = None
     overlay_on = (not test) and bool(cfg.get("overlay", {}).get("enabled")) and os.path.exists(HELPER)
@@ -158,6 +171,8 @@ async def amain():
         if overlay:
             await overlay.stop()
         await audio.stop()
+        if apple is not None:
+            await apple.stop()
         for t in tasks:
             t.cancel()
         await runner.cleanup()

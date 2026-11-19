@@ -279,6 +279,8 @@ html.ov #conn span#conn-txt { display: none; }
     <label>Transcript seconds <input id="s-tsec" type="number" min="60" max="900" step="30"></label>
     <label>Daily cap (USD, 0 = none) <input id="s-cap" type="number" min="0" step="0.5"></label>
     <label>Auto-ask on questions <input id="s-auto" type="checkbox"></label>
+    <label>Pre-fetch answers on question cue &mdash; faster, uses credits on every detected question <input id="s-prefetch" type="checkbox"></label>
+    <label>Warm the cache at launch &mdash; faster first answer, ~1&cent; per launch <input id="s-prewarm" type="checkbox"></label>
     <div class="hint">Auto-ask sends a request on its own when the other side asks a question &mdash; uses credits.</div>
     <label>Capture display <select id="s-disp"></select></label>
     <div id="set-foot"><button id="set-cancel">Cancel</button><button id="set-save">Save</button></div>
@@ -709,6 +711,7 @@ if (OVERLAY) document.documentElement.classList.add('ov');
     fillSel('s-thinking', o.thinking || [v.thinking], v.thinking);
     fillSel('s-disp', o.capture_display || [v.capture_display], v.capture_display);
     $('s-tsec').value = v.transcript_seconds; $('s-cap').value = v.daily_cap_usd; $('s-auto').checked = !!v.auto_ask;
+    $('s-prefetch').checked = !!v.prefetch_on_cue; $('s-prewarm').checked = !!v.prewarm;
     if (o.transcript_seconds) { $('s-tsec').min = o.transcript_seconds.min; $('s-tsec').max = o.transcript_seconds.max; }
   }
   function openSet() { setDirty = false; fillSettings(); $('set-ov').classList.add('open'); $('s-model').focus(); }
@@ -717,7 +720,7 @@ if (OVERLAY) document.documentElement.classList.add('ov');
     send({ type: 'set_settings', values: {
       model: $('s-model').value, effort: $('s-effort').value, thinking: $('s-thinking').value,
       transcript_seconds: parseInt($('s-tsec').value, 10) || 300, daily_cap_usd: parseFloat($('s-cap').value) || 0,
-      auto_ask: $('s-auto').checked, capture_display: parseInt($('s-disp').value, 10) || 1 } });
+      auto_ask: $('s-auto').checked, prefetch_on_cue: $('s-prefetch').checked, prewarm: $('s-prewarm').checked, capture_display: parseInt($('s-disp').value, 10) || 1 } });
     closeSet();
   }
   $('gear').onclick = openSet;

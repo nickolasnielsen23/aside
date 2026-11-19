@@ -10,14 +10,14 @@ ROOT = Path(__file__).resolve().parent.parent
 
 DEFAULTS = {
     "llm": {"model": "claude-sonnet-5-5", "effort": "low", "deeper_effort": "high",
-            "max_tokens": 4000, "transcript_seconds": 120},
+            "max_tokens": 4000, "transcript_seconds": 120, "prewarm": False},
     "audio": {"system_apps": [], "mic": True, "mic_device": ""},
     "stt": {"model": "mlx-community/whisper-large-v3-turbo", "language": "en"},
     "screen": {"capture_display": 1},
     "server": {"port": 8765, "open_window": True},
     "overlay": {"enabled": False},
     "limits": {"daily_cap_usd": 0.0},
-    "ui": {"auto_ask": False},
+    "ui": {"auto_ask": False, "prefetch_on_cue": False},
 }
 
 
@@ -27,6 +27,7 @@ SETTINGS_MAP = {
     "transcript_seconds": ("llm", "transcript_seconds"),
     "daily_cap_usd": ("limits", "daily_cap_usd"), "auto_ask": ("ui", "auto_ask"),
     "capture_display": ("screen", "capture_display"),
+    "prefetch_on_cue": ("ui", "prefetch_on_cue"), "prewarm": ("llm", "prewarm"),
 }
 SETTINGS_PATH = ROOT / "settings.json"
 

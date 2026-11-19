@@ -50,6 +50,11 @@ Transcript lines are tagged **Them** (call audio) and **Me** (your mic). Click e
 
 **Settings (gear button):** model, thinking level, effort, transcript window, daily spend cap, auto-answer, capture display. Changes apply immediately and are saved in `settings.json` (gitignored), which overrides `config.toml`. With a **daily cap** set, Aside stops answering once today's spend reaches it; today's spend shows in the status bar.
 
+**Speed options** (all in Settings or config, all off by default):
+- **Pre-fetch answers on question cue:** starts the answer in the background when a question is detected, so ⌃⌥A shows it almost instantly. Uses credits on every detected question; unused prefetches are cancelled and still count toward the daily cap.
+- **Warm the cache at launch:** preloads your profile and instructions into Claude's cache so the first answer is faster (~1¢ per launch, plus cheap keep-alives while idle).
+- **Apple speech engine** (`[stt] engine = "apple"` in config.toml): macOS 26's on-device streaming recognizer gets text ready ~4x sooner (≈0.4-0.9 s vs 1.8-2.6 s after someone stops), but made 2-4x more errors on technical terms in tests (≈10% vs 2.5% word error). Good for low-jargon calls; whisper stays the default.
+
 ## Invisible overlay (optional)
 
 Set `[overlay] enabled = true` in `config.toml` to get a floating Aside panel that sits on top of everything (including Zoom) but is **excluded from screen capture**. Tested on this Mac (macOS 26.6): 0 pixels of it appear in `screencapture`, ScreenCaptureKit screenshots, or a continuous ScreenCaptureKit stream (what Zoom/Meet use), while an unprotected control window shows fully.

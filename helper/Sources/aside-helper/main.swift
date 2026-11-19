@@ -5,6 +5,7 @@ import ScreenCaptureKit
 import CoreMedia
 import AVFoundation
 import WebKit
+import Speech
 
 func err(_ s: String) {
     FileHandle.standardError.write((s + "\n").data(using: .utf8)!)
@@ -25,7 +26,7 @@ parentWatch.resume()
 
 let args = Array(CommandLine.arguments.dropFirst())
 guard let cmd = args.first else {
-    err("usage: aside-helper audio [--app <bundle-id>]... | hotkeys | displays")
+    err("usage: aside-helper audio [--app <bundle-id>]... | stt [--locale en-US] [--accurate] | hotkeys | displays")
     exit(64)
 }
 
@@ -373,10 +374,146 @@ func runAudio() {
     dispatchMain()
 }
 
+// MARK: stt
+// Apple on-device streaming recognizer (macOS 26 SpeechAnalyzer + SpeechTranscriber).
+// stdin: raw 16 kHz mono s16le PCM. stdout: JSON lines
+//   {"type":"ready"} | {"type":"volatile"|"final","text":..,"start":sec,"end":sec} | {"type":"error","message":..}
+// (start/end are audio-time seconds from the first byte read). Progress goes to stderr.
+
+func jsonLine(_ obj: [String: Any]) {
+    if let d = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) {
+        FileHandle.standardOutput.write(d + Data([10]))
+    }
+}
+
+func sttFail(_ msg: String) -> Never {
+    jsonLine(["type": "error", "message": msg])
+    err("stt: \(msg)")
+    exit(1)
+}
+
+@available(macOS 26.0, *)
+func runSttAsync(locale: Locale, fast: Bool) async {
+    guard SpeechTranscriber.isAvailable else { sttFail("SpeechTranscriber is not available on this device") }
+    guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
+        sttFail("locale \(locale.identifier) is not supported by SpeechTranscriber")
+    }
+    let transcriber = SpeechTranscriber(locale: supported, transcriptionOptions: [],
+                                        reportingOptions: fast ? [.volatileResults, .fastResults] : [.volatileResults],
+                                        attributeOptions: [.audioTimeRange])
+    do {
+        let status = await AssetInventory.status(forModules: [transcriber])
+        if status != .installed {
+            err("stt: speech model for \(supported.identifier) status \(status); installing")
+            if let req = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                let prog = req.progress
+                let t = Task {
+                    while !Task.isCancelled {
+                        err(String(format: "stt: model download %.0f%%", prog.fractionCompleted * 100))
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    }
+                }
+                try await req.downloadAndInstall()
+                t.cancel()
+            }
+        }
+        guard let target = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            sttFail("no compatible audio format")
+        }
+        let inFmt = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
+        let converter: AVAudioConverter? = (inFmt == target) ? nil : AVAudioConverter(from: inFmt, to: target)
+        if converter == nil && inFmt != target { sttFail("cannot convert to analyzer format \(target)") }
+
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        try await analyzer.prepareToAnalyze(in: target)
+        let (stream, cont) = AsyncStream<AnalyzerInput>.makeStream()
+
+        // results -> stdout
+        let resultsTask = Task {
+            do {
+                for try await r in transcriber.results {
+                    let text = String(r.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let a = r.range.start.seconds, b = r.range.end.seconds
+                    if text.isEmpty && !r.isFinal { continue }
+                    jsonLine(["type": r.isFinal ? "final" : "volatile", "text": text,
+                              "start": a.isFinite ? a : 0, "end": b.isFinite ? b : 0])
+                }
+            } catch { sttFail("results: \(error.localizedDescription)") }
+        }
+
+        // stdin -> analyzer input
+        let reader = Thread {
+            let fh = FileHandle.standardInput
+            var carry = Data()
+            while true {
+                let chunk = fh.availableData
+                if chunk.isEmpty { break }
+                carry.append(chunk)
+                let n = carry.count / 2 * 2
+                if n == 0 { continue }
+                let bytes = carry.prefix(n); carry = carry.dropFirst(n)
+                let frames = AVAudioFrameCount(n / 2)
+                guard let buf = AVAudioPCMBuffer(pcmFormat: inFmt, frameCapacity: frames) else { continue }
+                buf.frameLength = frames
+                _ = bytes.withUnsafeBytes { raw in
+                    memcpy(buf.int16ChannelData![0], raw.baseAddress!, n)
+                }
+                if let conv = converter {
+                    let cap = AVAudioFrameCount(Double(frames) * target.sampleRate / 16000.0) + 64
+                    guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: cap) else { continue }
+                    var fed = false
+                    var e: NSError?
+                    conv.convert(to: out, error: &e) { _, status in
+                        if fed { status.pointee = .noDataNow; return nil }
+                        fed = true; status.pointee = .haveData; return buf
+                    }
+                    if e == nil && out.frameLength > 0 { cont.yield(AnalyzerInput(buffer: out)) }
+                } else {
+                    cont.yield(AnalyzerInput(buffer: buf))
+                }
+            }
+            cont.finish()
+        }
+        reader.start()
+
+        try await analyzer.start(inputSequence: stream)
+        jsonLine(["type": "ready"])
+        err("ready")
+        // Wait for stdin EOF (the stream finishes), then flush remaining results.
+        while !reader.isFinished { try? await Task.sleep(nanoseconds: 50_000_000) }
+        try await analyzer.finalizeAndFinishThroughEndOfInput()
+        _ = await resultsTask.result
+        exit(0)
+    } catch {
+        let m = error.localizedDescription
+        var hint = ""
+        if m.lowercased().contains("authoriz") || m.lowercased().contains("permission") {
+            hint = " (grant Speech Recognition to your terminal app in System Settings > Privacy & Security)"
+        }
+        sttFail(m + hint)
+    }
+}
+
+func runStt(_ rest: [String]) -> Never {
+    var loc = "en-US"
+    var fast = true   // fastResults: ~1 s result cadence instead of ~4 s bursts, same WER in our tests
+    var i = 0
+    while i < rest.count {
+        if rest[i] == "--locale", i + 1 < rest.count { loc = rest[i + 1]; i += 1 }
+        if rest[i] == "--fast" { fast = true }
+        if rest[i] == "--accurate" { fast = false }
+        i += 1
+    }
+    guard #available(macOS 26.0, *) else { sttFail("SpeechAnalyzer needs macOS 26 or newer") }
+    Task { await runSttAsync(locale: Locale(identifier: loc), fast: fast) }
+    dispatchMain()
+}
+
 switch cmd {
 case "displays": runDisplays()
 case "hotkeys": runHotkeys()
 case "audio": runAudio()
+case "stt": runStt(Array(args.dropFirst()))
 case "overlay": runOverlay(Array(args.dropFirst()))
 default:
     err("unknown command: \(cmd)"); exit(64)
