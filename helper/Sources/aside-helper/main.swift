@@ -105,6 +105,12 @@ final class OverlayPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// The overlay never steals focus, so its first click would normally only focus it;
+/// accept it so buttons (A+/A-, Ask, ...) respond on the first click.
+final class FirstClickWebView: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 final class DragStrip: NSView {
     override var mouseDownCanMoveWindow: Bool { true }
     // Borderless non-activating panels ignore mouseDownCanMoveWindow; drag explicitly.
@@ -172,7 +178,7 @@ func runOverlay(_ rest: [String]) -> Never {
     let strip = DragStrip(frame: NSRect(x: 0, y: fx.bounds.height - stripH, width: fx.bounds.width, height: stripH))
     strip.autoresizingMask = [.width, .minYMargin]
 
-    let web = WKWebView(frame: NSRect(x: 0, y: 0, width: fx.bounds.width, height: fx.bounds.height - stripH),
+    let web = FirstClickWebView(frame: NSRect(x: 0, y: 0, width: fx.bounds.width, height: fx.bounds.height - stripH),
                         configuration: WKWebViewConfiguration())
     web.autoresizingMask = [.width, .height]
     web.setValue(false, forKey: "drawsBackground")
