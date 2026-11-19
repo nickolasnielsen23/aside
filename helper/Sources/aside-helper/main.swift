@@ -82,6 +82,7 @@ func runHotkeys() -> Never {
     let keys: [(String, Int, String)] = [
         ("ask", kVK_ANSI_A, "A"), ("screen", kVK_ANSI_S, "S"),
         ("deeper", kVK_ANSI_D, "D"), ("clear", kVK_ANSI_X, "X"),
+        ("mute", kVK_ANSI_M, "M"),
     ]
     for (i, k) in keys.enumerated() {
         let id = UInt32(i + 1)

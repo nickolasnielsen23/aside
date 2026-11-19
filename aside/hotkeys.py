@@ -7,7 +7,7 @@ from .audio import HELPER
 
 log = logging.getLogger("aside.hotkeys")
 
-HOTKEY_LABELS = {"ask": "⌃⌥A", "screen": "⌃⌥S", "deeper": "⌃⌥D", "clear": "⌃⌥X"}
+HOTKEY_LABELS = {"ask": "⌃⌥A", "screen": "⌃⌥S", "deeper": "⌃⌥D", "clear": "⌃⌥X", "mute": "⌃⌥M"}
 
 
 async def run(dispatch):

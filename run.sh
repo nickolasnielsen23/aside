@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -e
 cd "$(dirname "$0")"
+if [ "$1" = "--selftest" ]; then exec uv run python -m aside.selftest; fi
 BIN=helper/.build/release/aside-helper
 need=0
 if [ ! -x "$BIN" ]; then need=1

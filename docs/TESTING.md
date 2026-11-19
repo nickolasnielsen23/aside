@@ -1,0 +1,33 @@
+# Testing Aside
+
+None of this calls the Claude API or touches the network.
+
+## Unit tests
+
+```
+uv run --group dev pytest -q
+```
+
+Covers the VAD segmenter (utterance boundaries, minimum speech, >15 s split at the quietest
+frame, flush), `collapse_repeats` and `build_glossary`, `Transcript`, screen downscaling
+(`screencapture` is stubbed), and `Assistant` request building against a stub Anthropic client
+(system blocks, profile/context, memory digest, effort/thinking/fallback params, cost math,
+refusals, error mapping). Takes about a second. Tests use synthetic tones (webrtcvad treats
+them as speech), so no audio devices or `say` are needed.
+
+## Self-test
+
+```
+./run.sh --selftest        # or: uv run python -m aside.selftest
+```
+
+Prints a checklist (dependencies, helper binary, displays, screen capture, microphone, system
+audio, whisper cache, API key present, profile files, config) with a one-line fix for each
+failure. It never calls the API and never prints the key. Exit code 0 when all critical checks
+pass. It is safe to run while Aside is running.
+
+## Launcher
+
+Double-click `Aside.command` in Finder. It runs `./run.sh` from the repo folder and keeps the
+Terminal window open when Aside exits. Grant Screen Recording and Microphone permission to
+Terminal the first time.

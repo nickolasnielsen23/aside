@@ -133,6 +133,15 @@ class AudioManager:
         self.segs[source].reset()
         self._publish()
 
+    def set_paused(self, paused: bool):
+        for source in self.paused:
+            self.paused[source] = paused
+            self.segs[source].reset()
+        self._publish()
+
+    def muted(self) -> bool:
+        return all(self.paused.values())
+
     def effective(self) -> dict:
         return {k: self.listening[k] and not self.paused[k] for k in self.listening}
 

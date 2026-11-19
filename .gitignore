@@ -12,3 +12,7 @@ context.md
 profile/
 # eval runs that include your resume/profile content
 evals/private/
+
+# local settings + session notes
+settings.json
+sessions/

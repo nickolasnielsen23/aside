@@ -3,16 +3,48 @@ import asyncio
 import json
 import logging
 import os
+import re
+import subprocess
+import time
+from datetime import datetime
 from pathlib import Path
 
 from aiohttp import web, WSMsgType
 
 from . import screen
+from .audio import HELPER
+from .config import SETTINGS_MAP, SETTINGS_PATH, apply_settings, load_settings
 from .hotkeys import HOTKEY_LABELS
 
 log = logging.getLogger("aside.server")
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "static"
+SESSIONS = ROOT / "sessions"
+MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"]
+EFFORTS = ["low", "medium", "high"]
+THINKINGS = ["adaptive", "off"]
+QUESTION_START = re.compile(
+    r"^(what|why|how|when|where|which|who|whom|whose|can|could|would|should|is|are|do|does|did|will|"
+    r"explain|walk me through|tell me about)\b", re.I)
+
+
+def looks_like_question(text: str) -> bool:
+    t = text.strip()
+    if len(t.split()) < 4:
+        return False
+    return t.endswith("?") or bool(QUESTION_START.match(t))
+
+
+def list_displays() -> list[dict]:
+    try:
+        if os.path.exists(HELPER):
+            out = subprocess.run([HELPER, "displays"], capture_output=True, text=True, timeout=5).stdout
+            return json.loads(out)
+    except Exception:
+        pass
+    return []
+
+
 PLACEHOLDER = ("<!doctype html><title>Aside</title><body style='font:16px system-ui;padding:2em'>"
                "<h1>Aside</h1><p>static/index.html not found yet.</p>")
 
@@ -31,6 +63,13 @@ class App:
         self.last_answer: dict | None = None  # {id, mode, typed, text, usage|error}
         self.assistant = None
         self.llm_error: str | None = None
+        self.test = bool(os.environ.get("ASIDE_TEST"))
+        self.last_start = 0.0
+        self.displays = [] if self.test else list_displays()
+        SESSIONS.mkdir(exist_ok=True)
+        self.notes_path = SESSIONS / (datetime.now().strftime("%Y-%m-%d_%H%M") + ".md")
+        self.spend_path = SESSIONS / "spend.json"
+        self._note(f"# Aside session {datetime.now():%Y-%m-%d %H:%M}\n\n")
         try:
             from aside.llm import Assistant  # lazy/defensive
             self.assistant = Assistant(cfg)
@@ -42,7 +81,8 @@ class App:
     def status_msg(self) -> dict:
         return {"type": "status", "listening": dict(self.listening), "model": self.cfg["llm"]["model"],
                 "capture_display": self.cfg["screen"]["capture_display"],
-                "hotkeys": dict(HOTKEY_LABELS), "stt_ready": self.stt_ready}
+                "hotkeys": dict(HOTKEY_LABELS), "stt_ready": self.stt_ready,
+                "muted": bool(self.audio and self.audio.muted())}
 
     async def broadcast(self, msg: dict):
         data = json.dumps(msg)
@@ -66,7 +106,111 @@ class App:
         return self.assistant.get_context()
 
     async def on_transcript(self, entry: dict):
+        who = "Me" if entry["speaker"] == "me" else "Them"
+        self._note(f"{datetime.fromtimestamp(entry['ts']):%H:%M:%S} [{who}] {entry['text']}\n")
         await self.broadcast({"type": "transcript", **entry})
+        if entry["speaker"] == "them" and looks_like_question(entry["text"]):
+            await self.broadcast({"type": "question_cue", "text": entry["text"]})
+            streaming = bool(self.task and not self.task.done())
+            if (self.cfg.get("ui", {}).get("auto_ask") and not streaming
+                    and time.monotonic() - self.last_start >= 10):
+                await self.trigger("ask")
+
+    # ---------- notes / spend / settings ----------
+    def _note(self, text: str):
+        try:
+            with open(self.notes_path, "a", encoding="utf-8") as f:
+                f.write(text)
+        except Exception as e:
+            log.warning("notes write failed: %s", e)
+
+    def _spend(self) -> dict:
+        try:
+            d = json.loads(self.spend_path.read_text())
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+    def today_spend(self) -> float:
+        return float(self._spend().get(datetime.now().strftime("%Y-%m-%d"), 0) or 0)
+
+    def add_spend(self, usd: float):
+        d = self._spend()
+        k = datetime.now().strftime("%Y-%m-%d")
+        d[k] = round(float(d.get(k, 0) or 0) + usd, 6)
+        try:
+            self.spend_path.write_text(json.dumps(d, indent=1))
+        except Exception as e:
+            log.warning("spend write failed: %s", e)
+
+    def cost_msg(self) -> dict:
+        return {"type": "session_cost", "cost_usd": self.session_cost, "today_usd": self.today_spend()}
+
+    def settings_values(self) -> dict:
+        c = self.cfg
+        return {"model": c["llm"]["model"], "effort": c["llm"]["effort"],
+                "thinking": c["llm"].get("thinking", "adaptive"),
+                "transcript_seconds": int(c["llm"]["transcript_seconds"]),
+                "daily_cap_usd": float(c.get("limits", {}).get("daily_cap_usd", 0) or 0),
+                "auto_ask": bool(c.get("ui", {}).get("auto_ask", False)),
+                "capture_display": int(c["screen"]["capture_display"])}
+
+    def settings_msg(self) -> dict:
+        disp = [d.get("index") for d in self.displays if d.get("index") is not None]
+        cur = self.cfg["screen"]["capture_display"]
+        if cur not in disp:
+            disp.append(cur)
+        names = {d.get("index"): f"{d.get('index')}: {d.get('name')} ({d.get('width')}x{d.get('height')})"
+                 for d in self.displays}
+        return {"type": "settings", "values": self.settings_values(),
+                "options": {"model": MODELS, "effort": EFFORTS, "thinking": THINKINGS,
+                            "transcript_seconds": {"min": 60, "max": 900},
+                            "capture_display": [{"value": i, "label": names.get(i, str(i))} for i in sorted(disp)]}}
+
+    def validate_settings(self, v: dict) -> dict:
+        out = {}
+        try:
+            if v.get("model") in MODELS: out["model"] = v["model"]
+            if v.get("effort") in EFFORTS: out["effort"] = v["effort"]
+            if v.get("thinking") in THINKINGS: out["thinking"] = v["thinking"]
+            if "transcript_seconds" in v:
+                out["transcript_seconds"] = max(60, min(900, int(v["transcript_seconds"])))
+            if "daily_cap_usd" in v:
+                out["daily_cap_usd"] = max(0.0, round(float(v["daily_cap_usd"]), 2))
+            if "auto_ask" in v: out["auto_ask"] = bool(v["auto_ask"])
+            if "capture_display" in v:
+                n = int(v["capture_display"])
+                if n >= 1 and (not self.displays or any(d.get("index") == n for d in self.displays)):
+                    out["capture_display"] = n
+        except (TypeError, ValueError):
+            pass
+        return out
+
+    async def set_settings(self, values: dict):
+        ok = self.validate_settings(values if isinstance(values, dict) else {})
+        if ok:
+            apply_settings(self.cfg, ok)
+            a = self.assistant
+            if a is not None:
+                for k in ("model", "effort", "thinking"):
+                    if k in ok:
+                        setattr(a, k, ok[k])
+            saved = load_settings()
+            saved.update(ok)
+            try:
+                tmp = SETTINGS_PATH.with_suffix(".tmp")
+                tmp.write_text(json.dumps(saved, indent=1))
+                os.replace(tmp, SETTINGS_PATH)
+            except Exception as e:
+                log.warning("settings write failed: %s", e)
+        await self.broadcast(self.settings_msg())
+        await self.broadcast(self.status_msg())
+        await self.broadcast(self.cost_msg())
+
+    async def toggle_mute(self):
+        if self.audio:
+            self.audio.set_paused(not self.audio.muted())
+        await self.broadcast(self.status_msg())
 
     # ---------- answers ----------
     async def trigger(self, mode: str, typed: str | None = None):
@@ -78,8 +222,13 @@ class App:
     async def _answer(self, aid: int, mode: str, typed: str | None):
         rec = {"id": aid, "mode": mode, "typed": typed, "text": "", "usage": None, "error": None}
         self.last_answer = rec
+        self.last_start = time.monotonic()
         await self.broadcast({"type": "answer_start", "id": aid, "mode": mode, "typed": typed})
         try:
+            cap = float(self.cfg.get("limits", {}).get("daily_cap_usd", 0) or 0)
+            if cap > 0 and self.today_spend() >= cap:
+                raise RuntimeError(f"Daily cap reached (${self.today_spend():.2f} of ${cap:.2f}). "
+                                   "Raise it in Settings.")
             if self.assistant is None:
                 raise RuntimeError(self.llm_error or "llm.py missing")
             loop = asyncio.get_running_loop()
@@ -99,9 +248,14 @@ class App:
                     await self.broadcast({"type": "answer_delta", "id": aid, "text": payload})
                 elif kind == "done":
                     rec["usage"] = payload
-                    self.session_cost += float(payload.get("cost_usd", 0) or 0)
+                    if os.environ.get("ASIDE_FAKE_COST"):
+                        payload["cost_usd"] = float(os.environ["ASIDE_FAKE_COST"])
+                    cost = float(payload.get("cost_usd", 0) or 0)
+                    self.session_cost += cost
+                    self.add_spend(cost)
+                    self._note_answer(rec, cost)
                     await self.broadcast({"type": "answer_end", "id": aid, "usage": payload})
-                    await self.broadcast({"type": "session_cost", "cost_usd": self.session_cost})
+                    await self.broadcast(self.cost_msg())
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -109,6 +263,11 @@ class App:
             log.error("answer failed: %s", msg)
             rec["error"] = msg
             await self.broadcast({"type": "answer_error", "id": aid, "message": msg})
+
+    def _note_answer(self, rec: dict, cost: float):
+        q = f"**Question:** {rec['typed']}\n\n" if rec.get("typed") else ""
+        self._note(f"\n---\n### {datetime.now():%H:%M:%S} Answer ({rec['mode']})\n\n{q}"
+                   f"{rec['text']}\n\n_cost: ${cost:.4f}_\n\n---\n\n")
 
     async def clear(self):
         if self.task and not self.task.done():
@@ -124,6 +283,8 @@ class App:
     async def hotkey(self, action: str):
         if action == "clear":
             await self.clear()
+        elif action == "mute":
+            await self.toggle_mute()
         else:
             await self.trigger(action)
 
@@ -150,7 +311,8 @@ class App:
                 await ws.send_str(json.dumps({"type": "answer_end", "id": la["id"], "usage": la["usage"]}))
             if la["error"]:
                 await ws.send_str(json.dumps({"type": "answer_error", "id": la["id"], "message": la["error"]}))
-        await ws.send_str(json.dumps({"type": "session_cost", "cost_usd": self.session_cost}))
+        await ws.send_str(json.dumps(self.settings_msg()))
+        await ws.send_str(json.dumps(self.cost_msg()))
         await ws.send_str(json.dumps({"type": "context", "text": self.get_context()}))
         self.clients.add(ws)
         try:
@@ -170,6 +332,11 @@ class App:
                     await self.clear()
                 elif t == "toggle" and self.audio:
                     self.audio.toggle(d.get("source"))
+                elif t == "set_settings":
+                    await self.set_settings(d.get("values"))
+                elif t == "debug_transcript" and self.test and d.get("speaker") in ("them", "me") \
+                        and str(d.get("text", "")).strip():
+                    await self.on_transcript(self.transcript.add(d["speaker"], str(d["text"]).strip()))
                 elif t == "set_context" and self.assistant is not None:
                     self.assistant.set_context(str(d.get("text", ""))[:200_000])
                     await self.broadcast({"type": "context", "text": self.get_context()})
@@ -177,10 +344,19 @@ class App:
             self.clients.discard(ws)
         return ws
 
+    async def notes(self, request):
+        try:
+            body = self.notes_path.read_text(encoding="utf-8")
+        except Exception:
+            body = ""
+        return web.Response(text=body, content_type="text/markdown", charset="utf-8", headers={
+            "Content-Disposition": f'attachment; filename="aside-{self.notes_path.stem}.md"'})
+
     def make_web_app(self) -> web.Application:
         app = web.Application()
         app.router.add_get("/", self.index)
         app.router.add_get("/ws", self.ws)
+        app.router.add_get("/notes", self.notes)
         if STATIC.exists():
             app.router.add_static("/static", STATIC)
         return app

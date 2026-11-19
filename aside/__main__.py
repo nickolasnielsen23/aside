@@ -129,17 +129,23 @@ async def amain():
         print("WARNING:   ANTHROPIC_API_KEY not set (put it in .env)")
     print()
 
-    tasks = [asyncio.create_task(stt.run()), asyncio.create_task(run_hotkeys(app.hotkey))]
-    audio.start()
+    test = bool(os.environ.get("ASIDE_TEST"))
+    if test:
+        print("TEST MODE: no hotkeys, overlay, window or audio")
+        app.set_stt_ready(True)
+        tasks = []
+    else:
+        tasks = [asyncio.create_task(stt.run()), asyncio.create_task(run_hotkeys(app.hotkey))]
+        audio.start()
     overlay = None
-    overlay_on = bool(cfg.get("overlay", {}).get("enabled")) and os.path.exists(HELPER)
+    overlay_on = (not test) and bool(cfg.get("overlay", {}).get("enabled")) and os.path.exists(HELPER)
     if cfg.get("overlay", {}).get("enabled") and not overlay_on:
         print("WARNING:   overlay enabled but helper binary missing; run ./run.sh to build it")
     if overlay_on:
         overlay = Overlay(f"{url}/?overlay=1")
         overlay.start()
         print("Overlay:   floating window hidden from screen sharing (ctrl+opt+H to show/hide)")
-    elif cfg["server"].get("open_window"):
+    elif cfg["server"].get("open_window") and not test:
         # An Aside window left open from an earlier run reconnects by itself within a
         # couple of seconds; only open a new one if nothing has connected.
         await asyncio.sleep(3)

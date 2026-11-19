@@ -28,7 +28,9 @@ No stealth tricks: you share one monitor (or one window) in Zoom/Meet, and Aside
 | ⌃⌥A | **Ask** — answer what was just said (transcript + screenshot) |
 | ⌃⌥S | **Screen** — explain/solve what's on the shared screen |
 | ⌃⌥D | **Deeper** — go deeper on the last answer |
-| ⌃⌥X | **Clear** |
+| ⌃⌥X | **Clear** (also wipes follow-up memory) |
+| ⌃⌥M | **Mute** both microphones (press again to resume) |
+| ⌃⌥H | Show/hide the invisible overlay |
 
 You can also type a question into the box at the bottom of the window.
 
@@ -40,6 +42,12 @@ You can also type a question into the box at the bottom of the window.
 
 Transcript lines are tagged **Them** (call audio) and **Me** (your mic). Click either dot in the status bar to pause that source.
 
+**Question cue:** when the other person asks something, a "Question? ⌃⌥A" chip flashes (free, local detection; clicking it asks). Turn on **Auto-answer** in Settings to answer automatically (uses credits).
+
+**Session notes:** every run saves a timestamped transcript + all answers to `sessions/` (private, gitignored). The **Notes** button downloads the current one.
+
+**Settings (gear button):** model, thinking level, effort, transcript window, daily spend cap, auto-answer, capture display. Changes apply immediately and are saved in `settings.json` (gitignored), which overrides `config.toml`. With a **daily cap** set, Aside stops answering once today's spend reaches it; today's spend shows in the status bar.
+
 ## Invisible overlay (optional)
 
 Set `[overlay] enabled = true` in `config.toml` to get a floating Aside panel that sits on top of everything (including Zoom) but is **excluded from screen capture**. Tested on this Mac (macOS 26.6): 0 pixels of it appear in `screencapture`, ScreenCaptureKit screenshots, or a continuous ScreenCaptureKit stream (what Zoom/Meet use), while an unprotected control window shows fully.
@@ -48,9 +56,15 @@ Set `[overlay] enabled = true` in `config.toml` to get a floating Aside panel th
 - It doesn't steal focus from Zoom when it appears; click its text box to type.
 - **Verify once with your own setup before relying on it:** start a Zoom meeting alone, share your screen, start a local recording, show the overlay, then watch the recording.
 
-## Settings
+## Launching and checking setup
 
-`config.toml` (created on first run):
+- Double-click **`Aside.command`** in Finder to start Aside in a Terminal window.
+- `./run.sh --selftest` checks permissions, the helper, microphone, system audio, the Whisper model, your API key and profile, and prints a fix for anything missing. It never calls the API.
+- Tests: `uv run --group dev pytest -q` (57 tests, no network). See `docs/TESTING.md`.
+
+## Config file
+
+`config.toml` (created on first run; the Settings panel overrides the keys it covers):
 - `screen.capture_display` — which monitor to screenshot (1 = main). Run `helper/.build/release/aside-helper displays` to list them.
 - `llm.model` — default `claude-sonnet-5-5`. `llm.effort` — `low` is fastest; raise to `medium` if answers feel shallow. `llm.thinking = "off"` for maximum speed.
 - `audio.system_apps` — e.g. `["us.zoom.xos"]` to capture only Zoom's audio (ignores music/notifications).

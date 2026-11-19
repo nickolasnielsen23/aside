@@ -157,6 +157,29 @@ button:disabled { opacity: .4; cursor: default; }
 #ctx-save { background: var(--accent-bg); color: var(--accent); border-color: var(--accent); }
 #status .ctx-btn.empty { color: var(--text-faint); }
 
+#cue {
+  position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 40; display: none;
+  font-size: 17px; font-weight: 600; color: var(--accent); background: var(--accent-bg);
+  border: 1px solid var(--accent); border-radius: 999px; padding: 6px 16px; cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0,0,0,.35);
+}
+#cue.show { display: block; }
+#cue:hover { color: var(--text); }
+#muted { display: none; color: var(--warn); font-weight: 700; }
+#muted.on { display: inline; }
+#gear { font-size: 18px; padding: 1px 8px; line-height: 1.2; }
+#set-ov { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; align-items: center; justify-content: center; z-index: 50; padding: 12px; }
+#set-ov.open { display: flex; }
+#set-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; width: min(520px, 100%); max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.4); }
+#set-panel h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--text); }
+#set-panel label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 16px; color: var(--text); }
+#set-panel select, #set-panel input[type=number] { font: inherit; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; min-width: 0; max-width: 60%; }
+#set-panel input[type=number] { width: 110px; }
+#set-panel input[type=checkbox] { width: 20px; height: 20px; }
+#set-panel .hint { font-size: 13px; color: var(--text-faint); margin-top: -6px; }
+#set-foot { display: flex; justify-content: flex-end; gap: 8px; }
+#set-save { background: var(--accent-bg); color: var(--accent); border-color: var(--accent); }
+
 /* overlay mode (?overlay=1): compact chrome for the floating, capture-hidden window */
 html.ov, html.ov body { background: transparent; }
 html.ov body { background: #111317; }
@@ -181,6 +204,8 @@ html.ov #typed { font-size: 16px; padding: 4px 8px; }
 html.ov #status { padding: 3px 10px; gap: 4px 10px; font-size: 12px; }
 html.ov #status .src { padding: 1px 4px; }
 html.ov #keys, html.ov #model { display: none; }
+html.ov #cue { top: 34px; font-size: 14px; padding: 4px 12px; }
+html.ov #set-panel label { font-size: 15px; }
 html.ov .nav button { padding: 0 6px; }
 html.ov #conn span#conn-txt { display: none; }
 </style>
@@ -196,8 +221,11 @@ html.ov #conn span#conn-txt { display: none; }
     <span id="pos">0/0</span>
     <button id="next" title="Next answer (right arrow)" aria-label="Next answer" disabled>&rarr;</button>
   </div>
+  <button id="gear" title="Settings" aria-label="Settings">&#9881;</button>
   <div id="conn" title="Connection"><span class="dot" id="conn-dot"></span><span id="conn-txt">connecting</span></div>
 </div>
+
+<div id="cue" role="button" tabindex="0" title="Click to answer (same as the Ask hotkey)"></div>
 
 <div id="answer" aria-live="polite">
   <div id="ans-inner">
@@ -219,6 +247,7 @@ html.ov #conn span#conn-txt { display: none; }
   <button data-trig="screen">Screen</button>
   <button data-trig="deeper">Deeper</button>
   <button id="clear">Clear</button>
+  <button id="notes" title="Download this session's notes (transcript and answers)">Notes</button>
   <button id="ctx-open" title="Background sent with every question">Context</button>
 </div>
 
@@ -227,10 +256,26 @@ html.ov #conn span#conn-txt { display: none; }
   <button class="src" id="src-me" title="Toggle listening to your microphone"><span class="dot" id="dot-me"></span>Me</button>
   <span id="stt"><span class="dot" id="dot-stt" style="display:inline-block;vertical-align:-1px;margin-right:5px"></span><span id="stt-txt">STT</span></span>
   <button class="src ctx-btn empty" id="ctx-stat" title="Edit session context">No context</button>
+  <span id="muted">Muted</span>
   <span id="model"></span>
   <span id="cost"></span>
   <span class="grow" id="keys"></span>
   <span class="fs"><button id="fs-dn" title="Smaller text" aria-label="Smaller text">A&minus;</button> <button id="fs-up" title="Larger text" aria-label="Larger text">A+</button></span>
+</div>
+
+<div id="set-ov" role="dialog" aria-modal="true" aria-labelledby="set-h">
+  <div id="set-panel">
+    <h2 id="set-h">Settings</h2>
+    <label>Model <select id="s-model"></select></label>
+    <label>Effort <select id="s-effort"></select></label>
+    <label>Thinking <select id="s-thinking"></select></label>
+    <label>Transcript seconds <input id="s-tsec" type="number" min="60" max="900" step="30"></label>
+    <label>Daily cap (USD, 0 = none) <input id="s-cap" type="number" min="0" step="0.5"></label>
+    <label>Auto-ask on questions <input id="s-auto" type="checkbox"></label>
+    <div class="hint">Auto-ask sends a request on its own when the other side asks a question &mdash; uses credits.</div>
+    <label>Capture display <select id="s-disp"></select></label>
+    <div id="set-foot"><button id="set-cancel">Cancel</button><button id="set-save">Save</button></div>
+  </div>
 </div>
 
 <div id="ctx-ov" role="dialog" aria-modal="true" aria-labelledby="ctx-h">
@@ -452,7 +497,7 @@ if (OVERLAY) document.documentElement.classList.add('ov');
   if (lsGet(TRK) === '1' || (OVERLAY && lsGet(TRK) === null)) { $('tr-wrap').classList.add('collapsed'); $('tr-head').setAttribute('aria-expanded', 'false'); }
 
   /* ---------- status ---------- */
-  var KEY_NAMES = { ask: 'Ask', screen: 'Screen', deeper: 'Deeper', clear: 'Clear' };
+  var KEY_NAMES = { ask: 'Ask', screen: 'Screen', deeper: 'Deeper', clear: 'Clear', mute: 'Mute' };
   function onStatus(m) {
     var l = m.listening || {};
     $('dot-them').className = 'dot' + (l.them ? ' on' : '');
@@ -462,8 +507,11 @@ if (OVERLAY) document.documentElement.classList.add('ov');
     $('dot-stt').className = 'dot' + (m.stt_ready ? ' on' : ' warn');
     $('stt-txt').textContent = m.stt_ready ? 'STT ready' : 'STT loading';
     $('model').textContent = m.model || '';
+    $('muted').classList.toggle('on', !!m.muted);
+    ['src-them', 'src-me'].forEach(function (id) { $(id).style.opacity = m.muted ? '.5' : ''; });
     var hk = m.hotkeys || {};
-    $('keys').textContent = ['ask', 'screen', 'deeper', 'clear'].filter(function (k) { return hk[k]; })
+    if (hk.ask) cueKey = hk.ask;
+    $('keys').textContent = ['ask', 'screen', 'deeper', 'clear', 'mute'].filter(function (k) { return hk[k]; })
       .map(function (k) { return hk[k] + ' ' + KEY_NAMES[k]; }).join(' · ');
   }
 
@@ -487,7 +535,10 @@ if (OVERLAY) document.documentElement.classList.add('ov');
       case 'answer_end': onEnd(m); break;
       case 'answer_error': onError(m); break;
       case 'clear': view = -1; renderChrome(); scheduleRender(true); break;
-      case 'session_cost': $('cost').textContent = 'Session ' + (m.cost_usd < 1 ? fmtCost(m.cost_usd) : '$' + Number(m.cost_usd).toFixed(2)); break;
+      case 'session_cost': $('cost').textContent = 'Session ' + (m.cost_usd < 1 ? fmtCost(m.cost_usd) : '$' + Number(m.cost_usd).toFixed(2))
+        + (m.today_usd != null ? ' \u00b7 Today $' + Number(m.today_usd).toFixed(2) : ''); break;
+      case 'settings': settings = m; if (setOpen() && !setDirty) fillSettings(); break;
+      case 'question_cue': showCue(m.text); break;
     }
   }
   function connect() {
@@ -526,6 +577,7 @@ if (OVERLAY) document.documentElement.classList.add('ov');
   });
   document.addEventListener('keydown', function (e) {
     if (ctxOpen()) { if (e.key === 'Escape') closeCtx(); return; }
+    if (setOpen()) return;
     var t = e.target && e.target.tagName;
     if (t === 'INPUT' || t === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'ArrowLeft') { $('prev').click(); e.preventDefault(); }
@@ -555,6 +607,61 @@ if (OVERLAY) document.documentElement.classList.add('ov');
     else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); saveCtx(); }
   });
   $('ctx-ov').addEventListener('mousedown', function (e) { if (e.target === this) closeCtx(); });
+
+  /* ---------- question cue ---------- */
+  var cueTimer = null;
+  function showCue(text) {
+    var c = $('cue');
+    c.textContent = 'Question? ' + ((cueKey) || '\u2303\u2325A');
+    c.title = text || '';
+    c.classList.add('show');
+    clearTimeout(cueTimer);
+    cueTimer = setTimeout(function () { c.classList.remove('show'); }, 8000);
+  }
+  var cueKey = '';
+  function cueGo() { $('cue').classList.remove('show'); send({ type: 'trigger', mode: 'ask' }); }
+  $('cue').onclick = cueGo;
+  $('cue').onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cueGo(); } };
+  $('notes').onclick = function () {
+    var a = document.createElement('a'); a.href = '/notes'; a.download = ''; document.body.appendChild(a); a.click(); a.remove();
+  };
+
+  /* ---------- settings ---------- */
+  var settings = null, setDirty = false;
+  function setOpen() { return $('set-ov').classList.contains('open'); }
+  function fillSel(id, opts, val) {
+    var el = $(id); el.innerHTML = '';
+    opts.forEach(function (o) {
+      var v = typeof o === 'object' ? o.value : o, l = typeof o === 'object' ? o.label : o;
+      var op = document.createElement('option'); op.value = String(v); op.textContent = l; el.appendChild(op);
+    });
+    el.value = String(val);
+  }
+  function fillSettings() {
+    if (!settings) return;
+    var v = settings.values, o = settings.options || {};
+    fillSel('s-model', o.model || [v.model], v.model);
+    fillSel('s-effort', o.effort || [v.effort], v.effort);
+    fillSel('s-thinking', o.thinking || [v.thinking], v.thinking);
+    fillSel('s-disp', o.capture_display || [v.capture_display], v.capture_display);
+    $('s-tsec').value = v.transcript_seconds; $('s-cap').value = v.daily_cap_usd; $('s-auto').checked = !!v.auto_ask;
+    if (o.transcript_seconds) { $('s-tsec').min = o.transcript_seconds.min; $('s-tsec').max = o.transcript_seconds.max; }
+  }
+  function openSet() { setDirty = false; fillSettings(); $('set-ov').classList.add('open'); $('s-model').focus(); }
+  function closeSet() { $('set-ov').classList.remove('open'); }
+  function saveSet() {
+    send({ type: 'set_settings', values: {
+      model: $('s-model').value, effort: $('s-effort').value, thinking: $('s-thinking').value,
+      transcript_seconds: parseInt($('s-tsec').value, 10) || 300, daily_cap_usd: parseFloat($('s-cap').value) || 0,
+      auto_ask: $('s-auto').checked, capture_display: parseInt($('s-disp').value, 10) || 1 } });
+    closeSet();
+  }
+  $('gear').onclick = openSet;
+  $('set-cancel').onclick = closeSet;
+  $('set-save').onclick = saveSet;
+  $('set-panel').addEventListener('input', function () { setDirty = true; });
+  $('set-panel').addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Escape') closeSet(); });
+  $('set-ov').addEventListener('mousedown', function (e) { if (e.target === this) closeSet(); });
 
   renderChrome();
   connect();

@@ -116,3 +116,30 @@ capture_display = 1     # the monitor you share
 port = 8765
 open_window = true      # open Chrome --app window on launch
 ```
+
+
+## Additions: test mode, settings, notes, cap, cue, mute
+
+- `ASIDE_TEST=1`: no hotkeys helper, overlay, Chrome window, audio or whisper; STT reports ready.
+  Accepts `{"type":"debug_transcript","speaker":"them"|"me","text":str}` (client -> server) to
+  inject a transcript entry. `ASIDE_FAKE_COST=<usd>` makes answers report that cost (with
+  `ASIDE_FAKE_LLM=1`). Run beside the real app with `ASIDE_PORT=<other>`.
+- Hotkey ⌃⌥M -> helper prints `mute`; server pauses/resumes BOTH sources and broadcasts `status`,
+  which now has `"muted": bool`. Hotkey labels include `"mute"`.
+- Settings: server -> client `{"type":"settings","values":{model,effort,thinking,transcript_seconds,
+  daily_cap_usd,auto_ask,capture_display},"options":{model:[..],effort:[..],thinking:[..],
+  transcript_seconds:{min,max},capture_display:[{value,label}]}}` on connect and after changes.
+  Client -> server `{"type":"set_settings","values":{...partial...}}`; validated, applied live,
+  persisted to gitignored `settings.json`, which `aside/config.py` layers over config.toml at
+  startup (config.toml is never rewritten). `auto_ask` (default false) uses credits.
+- Session notes: `sessions/YYYY-MM-DD_HHMM.md` (gitignored) created at startup; transcript lines
+  `HH:MM:SS [Them]/[Me] text` and answer blocks (time, mode, typed question, markdown, cost) are
+  appended live; Clear does not delete it. `GET /notes` serves it as text/markdown attachment.
+- Daily cap: per-day spend in `sessions/spend.json` (date -> usd), added on every answer_end. If
+  `daily_cap_usd` > 0 and today's spend >= cap, no API call is made; `answer_error` "Daily cap
+  reached ($X of $Y). Raise it in Settings." `session_cost` gains `today_usd`.
+- Question cue: a new `them` entry that ends with `?` or starts with an interrogative/request
+  (what, why, how, when, where, which, who, can, could, would, should, is, are, do, does, did,
+  will, explain, walk me through, tell me about) and has >= 4 words broadcasts
+  `{"type":"question_cue","text":str}`. UI shows a chip for ~8 s (click = Ask). With `auto_ask`
+  on, the server triggers Ask itself, unless an answer is streaming or one started < 10 s ago.
