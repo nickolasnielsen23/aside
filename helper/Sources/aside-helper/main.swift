@@ -219,6 +219,21 @@ func runOverlay(_ rest: [String]) -> Never {
     let s = RegisterEventHotKey(UInt32(kVK_ANSI_H), UInt32(controlKey | optionKey), hid,
                                 GetApplicationEventTarget(), 0, &ref)
     if s != noErr { err("failed to register ctrl+opt+H (overlay toggle): OSStatus \(s)") }
+    // Commands from Aside on stdin (menu-bar app, reopening Aside from Spotlight): show / hide / toggle.
+    Thread.detachNewThread {
+        while let line = readLine() {
+            let cmd = line.trimmingCharacters(in: .whitespaces)
+            DispatchQueue.main.async {
+                guard let p = overlayPanel else { return }
+                switch cmd {
+                case "show": p.orderFrontRegardless()
+                case "hide": p.orderOut(nil)
+                case "toggle": if p.isVisible { p.orderOut(nil) } else { p.orderFrontRegardless() }
+                default: break
+                }
+            }
+        }
+    }
     err("ready")
     app.run()
     exit(0)
@@ -330,7 +345,7 @@ func runAudio() {
                 content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             } catch {
                 err("Screen capture unavailable: \(error.localizedDescription)")
-                err("Grant Screen Recording to your terminal app in System Settings > Privacy & Security")
+                err("Turn on Aside (or your terminal app, if you started it from Terminal) in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Aside")
                 exit(2)
             }
             guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else {
@@ -365,7 +380,7 @@ func runAudio() {
             let msg = error.localizedDescription
             err("audio capture failed: \(msg)")
             if msg.lowercased().contains("declined") || msg.lowercased().contains("permission") || msg.lowercased().contains("tcc") {
-                err("Grant Screen Recording to your terminal app in System Settings > Privacy & Security")
+                err("Turn on Aside (or your terminal app, if you started it from Terminal) in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Aside")
                 exit(2)
             }
             exit(1)
@@ -488,7 +503,7 @@ func runSttAsync(locale: Locale, fast: Bool) async {
         let m = error.localizedDescription
         var hint = ""
         if m.lowercased().contains("authoriz") || m.lowercased().contains("permission") {
-            hint = " (grant Speech Recognition to your terminal app in System Settings > Privacy & Security)"
+            hint = " (turn on Aside, or your terminal app, under Speech Recognition in System Settings > Privacy & Security)"
         }
         sttFail(m + hint)
     }

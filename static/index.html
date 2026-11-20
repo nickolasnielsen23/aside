@@ -184,6 +184,7 @@ html.ov #ans-copy { font-size: 11px; padding: 1px 6px; margin: -6px -6px 0 6px; 
 #set-panel input[type=checkbox] { width: 20px; height: 20px; }
 #set-panel .hint { font-size: 13px; color: var(--text-faint); margin-top: -6px; }
 #set-foot { display: flex; justify-content: flex-end; gap: 8px; }
+#set-quit { margin-right: auto; }
 #set-save { background: var(--accent-bg); color: var(--accent); border-color: var(--accent); }
 
 /* overlay mode (?overlay=1): compact chrome for the floating, capture-hidden window */
@@ -283,7 +284,7 @@ html.ov #conn span#conn-txt { display: none; }
     <label>Warm the cache at launch &mdash; faster first answer, ~1&cent; per launch <input id="s-prewarm" type="checkbox"></label>
     <div class="hint">Auto-ask sends a request on its own when the other side asks a question &mdash; uses credits.</div>
     <label>Capture display <select id="s-disp"></select></label>
-    <div id="set-foot"><button id="set-cancel">Cancel</button><button id="set-save">Save</button></div>
+    <div id="set-foot"><button id="set-quit" title="Stops Aside completely, same as Quit Aside in the menu-bar icon">Quit Aside</button><button id="set-cancel">Cancel</button><button id="set-save">Save</button></div>
   </div>
 </div>
 
@@ -725,6 +726,18 @@ if (OVERLAY) document.documentElement.classList.add('ov');
   }
   $('gear').onclick = openSet;
   $('set-cancel').onclick = closeSet;
+  // Two clicks, since a stray click shouldn't end Aside mid-call (the overlay can't show confirm()).
+  $('set-quit').onclick = () => {
+    const b = $('set-quit');
+    if (b.dataset.armed) {
+      b.textContent = 'Quitting…';
+      fetch('/control/quit', {method: 'POST', headers: {'X-Aside': '1'}}).catch(() => {});
+      return;
+    }
+    b.dataset.armed = '1';
+    b.textContent = 'Click again to quit';
+    setTimeout(() => { delete b.dataset.armed; b.textContent = 'Quit Aside'; }, 3000);
+  };
   $('set-save').onclick = saveSet;
   $('set-panel').addEventListener('input', function () { setDirty = true; });
   $('set-panel').addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Escape') closeSet(); });

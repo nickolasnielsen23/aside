@@ -4,23 +4,41 @@ A private, real-time assistant for live calls (tutoring, meetings, anything). It
 
 No stealth tricks: you share one monitor (or one window) in Zoom/Meet, and Aside lives on the monitor you don't share. Nothing about it appears in the call.
 
+## Start and stop
+
+| | |
+|---|---|
+| **Start** | ⌘Space (or Raycast/Alfred), type **Aside**, press Return. A speech-bubble icon appears in the menu bar and the panel shows up a few seconds later. |
+| **Stop** | Click the speech-bubble icon in the menu bar → **Quit Aside**. (Also: panel gear → **Quit Aside**, click twice.) |
+| **Lost the panel?** | ⌃⌥H, or open Aside again from Spotlight. |
+
+What the menu-bar icon means: a bubble with lines = running; a bubble with dots = starting (the speech model takes ~10 s); `!` = stopped (click it for **Start Aside** or **Open Log**); a crossed-out mic = listening muted (⌃⌥M).
+
+Everything else is in that menu too: hotkeys, your About Me files, session notes, **Check Setup…**, the log.
+
+**First time only:** macOS asks to let **Aside** use Screen Recording and the Microphone. Allow both (System Settings > Privacy & Security > Screen & System Audio Recording / Microphone), then quit Aside and open it again. If something's missing, the menu shows a ⚠︎ line that opens the right settings page.
+
+The app lives in `~/Applications/Aside.app`. To build or update it, run `./scripts/build-app.sh` (only needed after the Swift app code changes; Python, prompt and config changes need just a restart). Terminal still works too: `./run.sh` to start, Ctrl-C to stop; permissions then belong to your terminal app instead of Aside.
+
+**Screen sharing:** the panel never shows up in a share. On macOS 26 the menu-bar icon does when you share a whole screen (macOS draws menu-bar icons itself). To hide the icon, turn Aside off in System Settings > Menu Bar; then stop Aside from the panel (gear → Quit Aside).
+
 ## Setup (once)
 
 1. **API key.** Claim your Max plan's monthly API credit at claude.ai → Settings → Billing → API credits → *Link organization*, then create a key in the Claude Console. Put it in a file named `.env` in this folder:
    ```
    ANTHROPIC_API_KEY=sk-ant-...
    ```
-2. **Run it:**
+2. **Install the app:**
    ```bash
-   ./run.sh
+   ./scripts/build-app.sh
    ```
-   The first run builds the Swift helper and downloads the Whisper model (~1.6 GB, one time).
-3. **Permissions.** macOS will ask for **Screen Recording** (screenshots + call audio) and **Microphone** for the app you launched it from (Terminal, iTerm, …). Grant both, then restart Aside. Hotkeys need no extra permission.
+   Then open **Aside** from Spotlight. The first start builds the Swift helper and downloads the Whisper model (~1.6 GB, one time), so it can take a few minutes.
+3. **Permissions.** macOS asks for **Screen Recording** (screenshots + call audio) and **Microphone** for Aside. Allow both, then quit and reopen Aside. Hotkeys need no extra permission.
 
 ## Using it
 
 1. Start your call. Share your **main monitor** (the Dell) or a single window on it.
-2. Run `./run.sh` — a window opens; drag it to the MacBook screen.
+2. Open Aside (⌘Space, "Aside"). The panel appears on top of everything and is hidden from screen sharing; drag it by the strip at the top.
 3. When a question comes up, press a hotkey (works from any app, including while Zoom is focused):
 
 | Hotkey | What it does |
@@ -63,11 +81,12 @@ Set `[overlay] enabled = true` in `config.toml` to get a floating Aside panel th
 - It doesn't steal focus from Zoom when it appears; click its text box to type.
 - **Verify once with your own setup before relying on it:** start a Zoom meeting alone, share your screen, start a local recording, show the overlay, then watch the recording.
 
-## Launching and checking setup
+## Checking setup and logs
 
-- Double-click **`Aside.command`** in Finder to start Aside in a Terminal window.
-- `./run.sh --selftest` checks permissions, the helper, microphone, system audio, the Whisper model, your API key and profile, and prints a fix for anything missing. It never calls the API.
-- Tests: `uv run --group dev pytest -q` (57 tests, no network). See `docs/TESTING.md`.
+- Menu-bar icon → **Check Setup…** checks permissions, the helper, microphone, system audio, the Whisper model, your API key and profile, and prints a fix for anything missing. It never calls the API. (`./run.sh --selftest` does the same for your terminal app.)
+- Menu-bar icon → **Open Log** shows what Aside printed (`~/Library/Logs/Aside/aside.log`; the run before is `aside.previous.log`).
+- **`Aside.command`** (double-click in Finder) starts Aside in a Terminal window, the old way.
+- Tests: `uv run --group dev pytest -q` (no network). See `docs/TESTING.md`.
 
 ## Config file
 

@@ -74,6 +74,8 @@ class App:
         self._warm_kick = asyncio.Event()
         self._warm_task: asyncio.Task | None = None
         self.displays = [] if self.test else list_displays()
+        # Actions the menu-bar app can trigger (POST /control/<name>); __main__ fills these in.
+        self.controls: dict = {}
         SESSIONS.mkdir(exist_ok=True)
         self.notes_path = SESSIONS / (datetime.now().strftime("%Y-%m-%d_%H%M") + ".md")
         self.spend_path = SESSIONS / "spend.json"
@@ -584,6 +586,29 @@ class App:
         return web.Response(text=body, content_type="text/markdown", charset="utf-8", headers={
             "Content-Disposition": f'attachment; filename="aside-{self.notes_path.stem}.md"'})
 
+    async def status(self, request):
+        """Health/status for the menu-bar app."""
+        return web.json_response({"ok": True, "stt_ready": self.stt_ready,
+                                  "listening": dict(self.listening),
+                                  "muted": bool(self.audio and self.audio.muted()),
+                                  "today_usd": round(self.today_spend(), 4),
+                                  "overlay": "show" in self.controls and "toggle_overlay" in self.controls,
+                                  "pid": os.getpid()})
+
+    async def control(self, request):
+        # A custom header can't be sent cross-site without a CORS preflight (which this server
+        # never approves), so web pages can't poke these endpoints.
+        if request.headers.get("X-Aside") != "1":
+            raise web.HTTPForbidden(text="missing X-Aside header")
+        action = request.match_info["action"]
+        fn = self.controls.get(action)
+        if fn is None:
+            raise web.HTTPNotFound(text=f"unknown action {action}")
+        r = fn()
+        if asyncio.iscoroutine(r):
+            await r
+        return web.json_response({"ok": True})
+
     def make_web_app(self) -> web.Application:
         app = web.Application()
         app.on_startup.append(self._on_startup)
@@ -591,6 +616,8 @@ class App:
         app.router.add_get("/", self.index)
         app.router.add_get("/ws", self.ws)
         app.router.add_get("/notes", self.notes)
+        app.router.add_get("/status", self.status)
+        app.router.add_post("/control/{action}", self.control)
         if STATIC.exists():
             app.router.add_static("/static", STATIC)
         return app

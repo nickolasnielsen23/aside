@@ -215,3 +215,13 @@ open_window = true      # open Chrome --app window on launch
   whisper.
 - `[stt] them_end_silence_ms` (whisper path; 0 = 700 ms) closes the "them" utterance sooner: 500 saved only ~0.05-0.1 s p50
   with no WER change and no new mid-sentence splits on the test audio, so the default is unchanged.
+
+## Menu-bar app (Aside.app)
+
+`helper/Sources/AsideApp` is a menu-bar-only app (LSUIElement) built into `~/Applications/Aside.app` by `scripts/build-app.sh`. Opening it spawns `run.sh` in its own process group (stdout/stderr to `~/Library/Logs/Aside/aside.log`, `ASIDE_PARENT_PID` set so Python exits if the app dies). Quit posts `/control/quit`, then SIGTERM/SIGKILL to the group after 4 s / 7 s. If Python exits 0 on its own (panel gear → Quit Aside), the app quits too; a non-zero exit shows an alert with the log tail. Reopening the app while it runs posts `/control/show`.
+
+Server endpoints for it (127.0.0.1 only):
+- `GET /status` → `{ok, stt_ready, listening, muted, today_usd, overlay, pid}`
+- `POST /control/<action>` with header `X-Aside: 1` (rejects cross-site requests): `show`, `hide`, `toggle_overlay` (overlay only), `window` (opens the Chrome app window), `quit`.
+
+The overlay helper reads `show` / `hide` / `toggle` lines on stdin.

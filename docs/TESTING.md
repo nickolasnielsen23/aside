@@ -44,3 +44,12 @@ transcripts) land in `evals/private/stt_bench/`. Latency is end of each timeline
 text is available (apple also reports when the same text first showed as volatile). Whisper shares the GPU with
 a running Aside, so its numbers are noisy; the whisper side is simulated real time (measured call durations on a
 single worker).
+
+## Aside.app (menu-bar launcher)
+
+- Build and install: `./scripts/build-app.sh` (installs `~/Applications/Aside.app`; a no-op if nothing changed).
+- Start without spending credits: `open --env ASIDE_FAKE_LLM=1 ~/Applications/Aside.app`.
+- Check it's up: `curl -s http://127.0.0.1:8765/status`.
+- See the menu without clicking it: add `--env ASIDE_APP_MENU_DUMP=/path/menu.txt`; the app rewrites that file with the menu items on every poll.
+- Stop: `osascript -e 'quit app "Aside"'` (same path as Quit Aside in the menu). Everything (uv, python, helpers) should be gone within a few seconds: `pgrep -fl "Aside.app|aside-helper|python -m aside"`.
+- Log: `~/Library/Logs/Aside/aside.log`.

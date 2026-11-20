@@ -16,3 +16,6 @@ evals/private/
 # local settings + session notes
 settings.json
 sessions/
+
+# built Aside.app + icon
+build/

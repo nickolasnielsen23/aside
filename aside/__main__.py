@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import subprocess
 import sys
 
@@ -68,7 +69,7 @@ class Overlay:
             started = asyncio.get_running_loop().time()
             try:
                 self.proc = await asyncio.create_subprocess_exec(
-                    HELPER, "overlay", "--url", self.url,
+                    HELPER, "overlay", "--url", self.url, stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
                 await asyncio.gather(self._pump_stderr(self.proc), self.proc.wait())
                 code = self.proc.returncode
@@ -83,6 +84,15 @@ class Overlay:
             log.warning("overlay exited (%s); restarting in %.0fs", code, delay)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30.0)
+
+    def send(self, cmd: str):
+        """show / hide / toggle the panel."""
+        p = self.proc
+        if p and p.returncode is None and p.stdin:
+            try:
+                p.stdin.write((cmd + "\n").encode())
+            except Exception as e:
+                log.warning("overlay %s failed: %s", cmd, e)
 
     async def stop(self):
         self.stopping = True
@@ -121,7 +131,7 @@ async def amain():
             print("WARNING:   stt.engine = \"apple\" needs the helper binary (run ./run.sh); using whisper")
 
     port = cfg["server"]["port"]
-    runner = web.AppRunner(app.make_web_app())
+    runner = web.AppRunner(app.make_web_app(), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", port).start()
     url = f"http://127.0.0.1:{port}"
@@ -165,8 +175,48 @@ async def amain():
         await asyncio.sleep(3)
         if not app.clients:
             await asyncio.get_running_loop().run_in_executor(None, open_window, url)
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except (NotImplementedError, RuntimeError):
+            pass
+
+    async def show():
+        if overlay:
+            overlay.send("show")
+        elif not app.clients:
+            await loop.run_in_executor(None, open_window, url)
+
+    async def window():
+        await loop.run_in_executor(None, open_window, url)
+
+    app.controls = {"show": show, "window": window, "quit": stop.set}
+    if overlay:
+        app.controls["toggle_overlay"] = lambda: overlay.send("toggle")
+        app.controls["hide"] = lambda: overlay.send("hide")
+
+    # Started from Aside.app: exit if the app goes away (crash, force quit).
+    parent = int(os.environ.get("ASIDE_PARENT_PID") or 0)
+
+    async def watch_parent():
+        while True:
+            await asyncio.sleep(2)
+            try:
+                os.kill(parent, 0)
+            except ProcessLookupError:
+                log.info("Aside.app is gone; shutting down")
+                stop.set()
+                return
+            except PermissionError:
+                pass
+    if parent:
+        tasks.append(asyncio.create_task(watch_parent()))
+
     try:
-        await asyncio.Event().wait()
+        await stop.wait()
+        print("Stopping Aside...", flush=True)
     finally:
         if overlay:
             await overlay.stop()
